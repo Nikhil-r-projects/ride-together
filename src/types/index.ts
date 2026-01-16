@@ -15,8 +15,11 @@ export interface Rider {
     distanceToDest: number; // km
     isOnline: boolean;
     batteryLevel: number;
+    fuelLevel?: number; // percentage
   };
   breadcrumbs: Array<{ lat: number; lng: number; timestamp: number }>;
+  isSpeaking?: boolean;
+  isMuted?: boolean;
 }
 
 export interface Group {
@@ -33,11 +36,17 @@ export interface Group {
   status: 'waiting' | 'active' | 'completed';
   riders: Rider[];
   createdAt: number;
+  waypoints?: Array<{
+    lat: number;
+    lng: number;
+    name: string;
+    type: 'fuel' | 'rest' | 'scenic' | 'custom';
+  }>;
 }
 
 export interface Alert {
   id: string;
-  type: 'sos' | 'wait_for_me' | 'speed_exceeded' | 'deviation';
+  type: 'sos' | 'wait_for_me' | 'speed_exceeded' | 'deviation' | 'fuel_low' | 'rest_suggestion';
   riderId: string;
   riderName: string;
   message: string;
@@ -50,4 +59,20 @@ export interface MapViewport {
   center: { lat: number; lng: number };
   zoom: number;
   followMode: boolean;
+}
+
+export interface WeatherData {
+  temp: number;
+  condition: 'clear' | 'cloudy' | 'rain' | 'storm' | 'snow' | 'fog';
+  humidity: number;
+  windSpeed: number;
+  windDirection: number;
+}
+
+export interface NavigationPoint {
+  lat: number;
+  lng: number;
+  name: string;
+  distance?: number;
+  eta?: string;
 }

@@ -1,94 +1,161 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { AlertTriangle, Hand, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { Hand, ShieldAlert, Phone } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
 
 interface AlertButtonProps {
-  type: 'sos' | 'wait';
+  type: 'sos' | 'wait' | 'call';
   onAlert: () => void;
   className?: string;
+  size?: 'sm' | 'md' | 'lg';
 }
 
-export function AlertButton({ type, onAlert, className }: AlertButtonProps) {
+export function AlertButton({ type, onAlert, className, size = 'md' }: AlertButtonProps) {
   const [isPressed, setIsPressed] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
+  const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const handleMouseDown = () => {
+  const handleStart = () => {
     if (type === 'sos') {
       setIsPressed(true);
       let progress = 0;
-      const interval = setInterval(() => {
-        progress += 5;
+      intervalRef.current = setInterval(() => {
+        progress += 4;
         setHoldProgress(progress);
         if (progress >= 100) {
-          clearInterval(interval);
+          if (intervalRef.current) clearInterval(intervalRef.current);
           onAlert();
           setIsPressed(false);
           setHoldProgress(0);
         }
-      }, 50);
-      
-      const cleanup = () => {
-        clearInterval(interval);
-        setIsPressed(false);
-        setHoldProgress(0);
-      };
-      
-      document.addEventListener('mouseup', cleanup, { once: true });
-      document.addEventListener('touchend', cleanup, { once: true });
+      }, 40);
     } else {
       onAlert();
     }
   };
 
+  const handleEnd = () => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+    }
+    setIsPressed(false);
+    setHoldProgress(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, []);
+
+  const sizeClasses = {
+    sm: 'w-12 h-12',
+    md: 'w-16 h-16',
+    lg: 'w-20 h-20'
+  };
+
+  const iconSizes = {
+    sm: 'w-5 h-5',
+    md: 'w-7 h-7',
+    lg: 'w-10 h-10'
+  };
+
   if (type === 'sos') {
     return (
-      <div className={cn("relative", className)}>
-        <Button
-          variant="sos"
-          size="icon-xl"
-          onMouseDown={handleMouseDown}
-          onTouchStart={handleMouseDown}
-          className="relative overflow-hidden"
-        >
-          {isPressed && (
-            <div 
-              className="absolute inset-0 bg-white/20 origin-bottom"
-              style={{ 
-                transform: `scaleY(${holdProgress / 100})`,
-                transition: 'transform 50ms linear'
-              }}
-            />
+      <div className={cn("relative flex flex-col items-center", className)}>
+        <button
+          onMouseDown={handleStart}
+          onMouseUp={handleEnd}
+          onMouseLeave={handleEnd}
+          onTouchStart={handleStart}
+          onTouchEnd={handleEnd}
+          className={cn(
+            "relative rounded-full flex items-center justify-center transition-all duration-200",
+            "bg-gradient-to-br from-destructive to-red-700",
+            "shadow-lg shadow-destructive/40",
+            "active:scale-95",
+            sizeClasses[size]
           )}
-          <ShieldAlert className="w-10 h-10 relative z-10" />
-        </Button>
-        <span className="block text-center mt-2 text-xs text-muted-foreground uppercase tracking-wider">
-          {isPressed ? 'Hold to send SOS' : 'SOS'}
+        >
+          {/* Progress ring */}
+          <svg className="absolute inset-0 w-full h-full -rotate-90">
+            <circle
+              cx="50%"
+              cy="50%"
+              r="45%"
+              fill="none"
+              stroke="rgba(255,255,255,0.3)"
+              strokeWidth="3"
+            />
+            <circle
+              cx="50%"
+              cy="50%"
+              r="45%"
+              fill="none"
+              stroke="white"
+              strokeWidth="3"
+              strokeDasharray={`${2 * Math.PI * 45}`}
+              strokeDashoffset={`${2 * Math.PI * 45 * (1 - holdProgress / 100)}`}
+              strokeLinecap="round"
+              className="transition-all duration-100"
+            />
+          </svg>
+          
+          <ShieldAlert className={cn("text-white relative z-10", iconSizes[size])} />
+          
+          {/* Pulse effect when pressed */}
+          {isPressed && (
+            <>
+              <div className="absolute inset-0 rounded-full bg-destructive animate-ping opacity-50" />
+              <div className="absolute inset-0 rounded-full border-2 border-white/50 animate-ping" />
+            </>
+          )}
+        </button>
+        <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-2">
+          {isPressed ? 'Hold...' : 'SOS'}
         </span>
-        
-        {/* Ripple effect */}
-        {isPressed && (
-          <>
-            <div className="absolute inset-0 rounded-full border-2 border-destructive animate-ping" />
-            <div className="absolute inset-0 rounded-full border-2 border-destructive/50 animate-ping delay-150" />
-          </>
-        )}
+      </div>
+    );
+  }
+
+  if (type === 'call') {
+    return (
+      <div className={cn("relative flex flex-col items-center", className)}>
+        <button
+          onClick={onAlert}
+          className={cn(
+            "rounded-full flex items-center justify-center transition-all duration-200",
+            "bg-success/20 border-2 border-success text-success",
+            "hover:bg-success hover:text-success-foreground",
+            "active:scale-95",
+            sizeClasses[size]
+          )}
+        >
+          <Phone className={iconSizes[size]} />
+        </button>
+        <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-2">
+          Call
+        </span>
       </div>
     );
   }
 
   return (
-    <div className={cn("relative", className)}>
-      <Button
-        variant="outline"
-        size="icon-lg"
-        onClick={handleMouseDown}
-        className="border-warning text-warning hover:bg-warning hover:text-warning-foreground"
+    <div className={cn("relative flex flex-col items-center", className)}>
+      <button
+        onClick={onAlert}
+        className={cn(
+          "rounded-full flex items-center justify-center transition-all duration-200",
+          "bg-warning/20 border-2 border-warning text-warning",
+          "hover:bg-warning hover:text-warning-foreground",
+          "active:scale-95",
+          sizeClasses[size]
+        )}
       >
-        <Hand className="w-6 h-6" />
-      </Button>
-      <span className="block text-center mt-2 text-xs text-muted-foreground uppercase tracking-wider">
-        Wait for me
+        <Hand className={iconSizes[size]} />
+      </button>
+      <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-2">
+        Wait
       </span>
     </div>
   );

@@ -1,43 +1,87 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Users, MapPin, Settings, Share2, ChevronDown } from "lucide-react";
+import { Users, MapPin, Settings, Share2, ChevronLeft, MoreVertical, Bell } from "lucide-react";
 import type { Group } from "@/types";
 
 interface GroupHeaderProps {
   group: Group;
   onShareCode: () => void;
   onSettings: () => void;
+  onBack?: () => void;
+  onNotifications?: () => void;
   className?: string;
 }
 
-export function GroupHeader({ group, onShareCode, onSettings, className }: GroupHeaderProps) {
+export function GroupHeader({ 
+  group, 
+  onShareCode, 
+  onSettings, 
+  onBack,
+  onNotifications,
+  className 
+}: GroupHeaderProps) {
+  const ridersOnline = group.riders.filter(r => r.stats.isOnline).length;
+
   return (
     <header className={cn(
-      "glass-card px-4 py-3 flex items-center justify-between animate-slide-up",
+      "safe-area-top glass-card px-3 py-2 flex items-center gap-2 animate-slide-up z-50",
       className
     )}>
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-primary to-accent flex items-center justify-center">
-          <Users className="w-5 h-5 text-primary-foreground" />
+      {/* Back button */}
+      {onBack && (
+        <Button variant="ghost" size="icon" onClick={onBack} className="shrink-0">
+          <ChevronLeft className="w-5 h-5" />
+        </Button>
+      )}
+
+      {/* Group info */}
+      <div className="flex items-center gap-2 flex-1 min-w-0">
+        <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-primary to-accent flex items-center justify-center shrink-0 shadow-lg shadow-primary/20">
+          <Users className="w-4 h-4 text-primary-foreground" />
         </div>
-        <div>
-          <h1 className="font-display font-bold text-lg text-foreground">
+        <div className="min-w-0">
+          <h1 className="font-display font-bold text-sm text-foreground truncate">
             {group.name}
           </h1>
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span className="font-mono text-primary">{group.code}</span>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <button 
+              onClick={onShareCode}
+              className="font-mono text-primary hover:underline"
+            >
+              {group.code}
+            </button>
             <span>•</span>
-            <span>{group.riders.length} riders</span>
+            <span className="flex items-center gap-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-success inline-block" />
+              {ridersOnline}/{group.riders.length}
+            </span>
           </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      {/* Destination preview */}
+      {group.destination && (
+        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-secondary/50 rounded-lg max-w-[200px]">
+          <MapPin className="w-3.5 h-3.5 text-accent shrink-0" />
+          <span className="text-xs text-muted-foreground truncate">
+            {group.destination.address}
+          </span>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="flex items-center gap-1 shrink-0">
+        {onNotifications && (
+          <Button variant="ghost" size="icon" onClick={onNotifications} className="relative">
+            <Bell className="w-4 h-4" />
+            <span className="absolute top-1 right-1 w-2 h-2 bg-destructive rounded-full" />
+          </Button>
+        )}
         <Button variant="ghost" size="icon" onClick={onShareCode}>
-          <Share2 className="w-5 h-5" />
+          <Share2 className="w-4 h-4" />
         </Button>
         <Button variant="ghost" size="icon" onClick={onSettings}>
-          <Settings className="w-5 h-5" />
+          <MoreVertical className="w-4 h-4" />
         </Button>
       </div>
     </header>
