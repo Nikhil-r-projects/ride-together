@@ -1,3 +1,13 @@
+export interface Waypoint {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  type: 'fuel' | 'rest' | 'scenic' | 'custom';
+  distance?: number;
+  eta?: string;
+}
+
 export interface Rider {
   id: string;
   name: string;
@@ -36,15 +46,7 @@ export interface Group {
   status: 'waiting' | 'active' | 'completed';
   riders: Rider[];
   createdAt: number;
-  waypoints?: Array<{
-    id: string;
-    lat: number;
-    lng: number;
-    name: string;
-    type: 'fuel' | 'rest' | 'scenic' | 'custom';
-    distance?: number;
-    eta?: string;
-  }>;
+  waypoints?: Waypoint[];
 }
 
 export interface Alert {
