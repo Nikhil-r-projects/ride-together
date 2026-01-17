@@ -15,16 +15,7 @@ import {
   Edit2,
   Check
 } from "lucide-react";
-
-interface Waypoint {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
-  type: 'fuel' | 'rest' | 'scenic' | 'custom';
-  distance?: number;
-  eta?: string;
-}
+import type { Waypoint } from "@/types";
 
 interface WaypointManagerProps {
   waypoints: Waypoint[];
