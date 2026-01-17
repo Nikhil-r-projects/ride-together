@@ -37,10 +37,13 @@ export interface Group {
   riders: Rider[];
   createdAt: number;
   waypoints?: Array<{
+    id: string;
     lat: number;
     lng: number;
     name: string;
     type: 'fuel' | 'rest' | 'scenic' | 'custom';
+    distance?: number;
+    eta?: string;
   }>;
 }
 
