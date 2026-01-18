@@ -4,6 +4,128 @@
 
 @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Exo+2:wght@300;400;500;600;700&display=swap');
 
+/* Leaflet custom styles for dark theme */
+.leaflet-container {
+  background: hsl(220, 20%, 8%) !important;
+  font-family: inherit;
+}
+
+.leaflet-popup-content-wrapper {
+  background: hsl(220, 18%, 12%);
+  color: hsl(45, 20%, 95%);
+  border-radius: 0.75rem;
+  box-shadow: 0 4px 20px hsl(0, 0%, 0%, 0.4);
+}
+
+.leaflet-popup-tip {
+  background: hsl(220, 18%, 12%);
+}
+
+.leaflet-popup-close-button {
+  color: hsl(45, 20%, 95%) !important;
+}
+
+/* Custom rider marker styles */
+.custom-rider-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+.rider-marker-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rider-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  font-size: 14px;
+  position: relative;
+  transition: all 0.3s ease;
+}
+
+.rider-icon-current {
+  background: linear-gradient(135deg, hsl(25, 95%, 53%) 0%, hsl(38, 92%, 50%) 100%);
+  color: hsl(220, 20%, 8%);
+  transform: scale(1.1);
+  box-shadow: 0 0 20px hsl(25, 95%, 53%, 0.4);
+}
+
+.rider-icon-online {
+  background: hsl(220, 18%, 12%);
+  border: 2px solid hsl(25, 95%, 53%);
+  color: hsl(45, 20%, 95%);
+}
+
+.rider-icon-offline {
+  background: hsl(220, 15%, 15%);
+  border: 2px solid hsl(220, 10%, 35%);
+  color: hsl(220, 10%, 55%);
+}
+
+.online-indicator {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid hsl(220, 18%, 12%);
+}
+
+.online-indicator.online {
+  background: hsl(142, 70%, 45%);
+  box-shadow: 0 0 10px hsl(142, 70%, 45%, 0.5);
+}
+
+.online-indicator.offline {
+  background: hsl(220, 10%, 55%);
+}
+
+.speed-label {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 8px;
+  background: hsl(220, 18%, 12%, 0.95);
+  backdrop-filter: blur(8px);
+  font-size: 11px;
+  border-radius: 6px;
+  font-weight: 500;
+  box-shadow: 0 2px 8px hsl(0, 0%, 0%, 0.3);
+  color: hsl(45, 20%, 95%);
+}
+
+.destination-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+.waypoint-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+.route-start-marker,
+.route-end-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+/* Route line glow effect */
+.route-line {
+  filter: drop-shadow(0 0 4px hsl(25, 95%, 53%, 0.5));
+}
+
 @layer base {
   :root {
     /* Dark motorcycle dashboard theme */

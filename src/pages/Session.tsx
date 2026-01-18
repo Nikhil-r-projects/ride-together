@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { GroupHeader } from "@/components/GroupHeader";
-import { MapPlaceholder } from "@/components/MapPlaceholder";
+import { LiveMap } from "@/components/LiveMap";
 import { SpeedDisplay } from "@/components/SpeedDisplay";
 import { StatsBar } from "@/components/StatsBar";
 import { RiderCard } from "@/components/RiderCard";
@@ -71,7 +71,7 @@ const Session = () => {
       <GroupHeader group={group} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={() => window.location.href = "/"} />
 
       <div className="flex-1 relative overflow-hidden">
-        <MapPlaceholder riders={group.riders} currentUserId={currentUserId} followMode={followMode} onToggleFollow={() => setFollowMode(!followMode)} heading={geo.heading || 45} className="absolute inset-0" />
+        <LiveMap riders={group.riders} currentUserId={currentUserId} followMode={followMode} onToggleFollow={() => setFollowMode(!followMode)} heading={geo.heading || 45} destination={group.destination} waypoints={group.waypoints} className="absolute inset-0" />
 
         {/* Top overlays */}
         <div className="absolute top-3 left-3 right-3 flex gap-2 z-10">
