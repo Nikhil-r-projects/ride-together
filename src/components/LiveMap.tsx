@@ -9,6 +9,14 @@ import { RoutePolyline } from "@/components/RoutePolyline";
 import type { Rider, Waypoint } from "@/types";
 import "leaflet/dist/leaflet.css";
 
+// Fix for default marker icons in Leaflet with Vite
+delete (L.Icon.Default.prototype as any)._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+});
+
 interface LiveMapProps {
   riders: Rider[];
   currentUserId: string;
@@ -37,20 +45,30 @@ const tileLayerConfigs: Record<MapType, { url: string; attribution: string }> = 
   }
 };
 
+// Component to capture map instance and handle controls
 function MapController({ 
   followMode, 
   currentUserLocation, 
-  onUserInteraction 
+  onUserInteraction,
+  onMapReady,
+  onZoomChange
 }: { 
   followMode: boolean; 
   currentUserLocation: { lat: number; lng: number } | null;
   onUserInteraction: () => void;
+  onMapReady: (map: L.Map) => void;
+  onZoomChange: (zoom: number) => void;
 }) {
   const map = useMap();
   
+  useEffect(() => {
+    onMapReady(map);
+  }, [map, onMapReady]);
+
   useMapEvents({
     dragstart: onUserInteraction,
-    zoomstart: onUserInteraction
+    zoomstart: onUserInteraction,
+    zoomend: () => onZoomChange(map.getZoom())
   });
 
   useEffect(() => {
@@ -197,6 +215,14 @@ export function LiveMap({
     }
   }, [followMode, onToggleFollow]);
 
+  const handleMapReady = useCallback((map: L.Map) => {
+    mapRef.current = map;
+  }, []);
+
+  const handleZoomChange = useCallback((newZoom: number) => {
+    setZoom(newZoom);
+  }, []);
+
   const tileConfig = tileLayerConfigs[mapType];
 
   // Build route points for polyline
@@ -216,7 +242,6 @@ export function LiveMap({
         zoom={zoom}
         className="w-full h-full z-0"
         zoomControl={false}
-        ref={mapRef}
         style={{ background: 'hsl(220, 20%, 8%)' }}
       >
         <TileLayer
@@ -228,6 +253,8 @@ export function LiveMap({
           followMode={followMode} 
           currentUserLocation={currentUserLocation}
           onUserInteraction={handleUserInteraction}
+          onMapReady={handleMapReady}
+          onZoomChange={handleZoomChange}
         />
 
         {/* Route polyline */}
