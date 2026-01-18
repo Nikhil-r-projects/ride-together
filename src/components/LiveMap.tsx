@@ -5,15 +5,6 @@ import { cn } from "@/lib/utils";
 import { MapControls } from "@/components/MapControls";
 import { CompassWidget } from "@/components/CompassWidget";
 import type { Rider, Waypoint } from "@/types";
-import "leaflet/dist/leaflet.css";
-
-// Fix for default marker icons in Leaflet with Vite
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
-  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
-});
 
 interface LiveMapProps {
   riders: Rider[];
@@ -48,62 +39,32 @@ function createRiderIcon(rider: Rider, isCurrentUser: boolean): L.DivIcon {
   const { speed, heading } = rider.location;
   const { isOnline } = rider.stats;
 
+  const pulseRings = isCurrentUser ? `
+    <div style="position: absolute; width: 56px; height: 56px; left: -8px; top: -8px; border-radius: 50%; background: rgba(245, 158, 11, 0.2); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+    <div style="position: absolute; width: 48px; height: 48px; left: -4px; top: -4px; border-radius: 50%; background: rgba(245, 158, 11, 0.3);"></div>
+  ` : '';
+
+  const markerStyle = isCurrentUser 
+    ? 'background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #1a1a2e; box-shadow: 0 0 20px rgba(245, 158, 11, 0.4);' 
+    : isOnline 
+      ? 'background: #1e1e2e; border: 2px solid #f59e0b; color: #fafaf9;'
+      : 'background: #262630; border: 2px solid #4a4a5a; color: #6b6b7b;';
+
+  const onlineIndicatorStyle = isOnline 
+    ? 'background: #22c55e; box-shadow: 0 0 10px rgba(34, 197, 94, 0.5);' 
+    : 'background: #6b7280;';
+
   const iconHtml = `
-    <div class="rider-marker-container" style="position: relative; width: 40px; height: 60px;">
-      ${isCurrentUser ? `
-        <div style="position: absolute; width: 56px; height: 56px; left: -8px; top: -8px; border-radius: 50%; background: rgba(245, 158, 11, 0.2); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-        <div style="position: absolute; width: 48px; height: 48px; left: -4px; top: -4px; border-radius: 50%; background: rgba(245, 158, 11, 0.3);"></div>
-      ` : ''}
-      
+    <div style="position: relative; width: 40px; height: 60px;">
+      ${pulseRings}
       <div style="position: absolute; top: -20px; left: 50%; transform: translateX(-50%) rotate(${heading}deg); transform-origin: center bottom;">
         <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #f59e0b;"></div>
       </div>
-      
-      <div style="
-        width: 40px; 
-        height: 40px; 
-        border-radius: 50%; 
-        display: flex; 
-        align-items: center; 
-        justify-content: center; 
-        font-weight: bold; 
-        font-size: 14px;
-        ${isCurrentUser 
-          ? 'background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #1a1a2e; box-shadow: 0 0 20px rgba(245, 158, 11, 0.4);' 
-          : isOnline 
-            ? 'background: #1e1e2e; border: 2px solid #f59e0b; color: #fafaf9;'
-            : 'background: #262630; border: 2px solid #4a4a5a; color: #6b6b7b;'
-        }
-        position: relative;
-      ">
+      <div style="width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 14px; position: relative; ${markerStyle}">
         ${rider.name.charAt(0)}
-        <div style="
-          position: absolute; 
-          bottom: -2px; 
-          right: -2px; 
-          width: 12px; 
-          height: 12px; 
-          border-radius: 50%; 
-          border: 2px solid #1e1e2e;
-          background: ${isOnline ? '#22c55e' : '#6b7280'};
-          ${isOnline ? 'box-shadow: 0 0 10px rgba(34, 197, 94, 0.5);' : ''}
-        "></div>
+        <div style="position: absolute; bottom: -2px; right: -2px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #1e1e2e; ${onlineIndicatorStyle}"></div>
       </div>
-      
-      <div style="
-        position: absolute; 
-        top: 44px; 
-        left: 50%; 
-        transform: translateX(-50%); 
-        white-space: nowrap;
-        padding: 2px 8px;
-        background: rgba(30, 30, 46, 0.95);
-        font-size: 11px;
-        border-radius: 6px;
-        font-weight: 500;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-        color: #fafaf9;
-      ">
+      <div style="position: absolute; top: 44px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 2px 8px; background: rgba(30, 30, 46, 0.95); font-size: 11px; border-radius: 6px; font-weight: 500; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); color: #fafaf9;">
         ${Math.round(speed)} km/h
       </div>
     </div>
@@ -122,35 +83,12 @@ function createDestinationIcon(address: string): L.DivIcon {
     className: 'destination-marker',
     html: `
       <div style="position: relative;">
-        <div style="
-          width: 40px; 
-          height: 40px; 
-          background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); 
-          border-radius: 50%; 
-          display: flex; 
-          align-items: center; 
-          justify-content: center; 
-          box-shadow: 0 4px 12px rgba(245, 158, 11, 0.4);
-          animation: bounce 1s infinite;
-        ">
+        <div style="width: 40px; height: 40px; background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(245, 158, 11, 0.4);">
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="3 11 22 2 13 21 11 13 3 11"/>
           </svg>
         </div>
-        <div style="
-          position: absolute; 
-          top: 44px; 
-          left: 50%; 
-          transform: translateX(-50%); 
-          white-space: nowrap;
-          padding: 4px 8px;
-          background: rgba(30, 30, 46, 0.95);
-          font-size: 11px;
-          border-radius: 6px;
-          font-weight: 500;
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-          color: #fafaf9;
-        ">
+        <div style="position: absolute; top: 44px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 8px; background: rgba(30, 30, 46, 0.95); font-size: 11px; border-radius: 6px; font-weight: 500; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); color: #fafaf9;">
           ${address}
         </div>
       </div>
@@ -172,20 +110,7 @@ function createWaypointIcon(index: number, type: string): L.DivIcon {
   return L.divIcon({
     className: 'waypoint-marker',
     html: `
-      <div style="
-        width: 32px; 
-        height: 32px; 
-        background: ${color}; 
-        border-radius: 50%; 
-        display: flex; 
-        align-items: center; 
-        justify-content: center; 
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-        border: 2px solid white;
-        color: white;
-        font-size: 12px;
-        font-weight: bold;
-      ">
+      <div style="width: 32px; height: 32px; background: ${color}; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); border: 2px solid white; color: white; font-size: 12px; font-weight: bold;">
         ${index + 1}
       </div>
     `,
