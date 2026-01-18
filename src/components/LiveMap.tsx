@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { MapContainer, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import { cn } from "@/lib/utils";
 import { MapControls } from "@/components/MapControls";
 import { CompassWidget } from "@/components/CompassWidget";
-import { RiderMarker } from "@/components/RiderMarker";
-import { RoutePolyline } from "@/components/RoutePolyline";
 import type { Rider, Waypoint } from "@/types";
 import "leaflet/dist/leaflet.css";
 
@@ -45,6 +43,157 @@ const tileLayerConfigs: Record<MapType, { url: string; attribution: string }> = 
   }
 };
 
+// Create custom icons
+function createRiderIcon(rider: Rider, isCurrentUser: boolean): L.DivIcon {
+  const { speed, heading } = rider.location;
+  const { isOnline } = rider.stats;
+
+  const iconHtml = `
+    <div class="rider-marker-container" style="position: relative; width: 40px; height: 60px;">
+      ${isCurrentUser ? `
+        <div style="position: absolute; width: 56px; height: 56px; left: -8px; top: -8px; border-radius: 50%; background: rgba(245, 158, 11, 0.2); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+        <div style="position: absolute; width: 48px; height: 48px; left: -4px; top: -4px; border-radius: 50%; background: rgba(245, 158, 11, 0.3);"></div>
+      ` : ''}
+      
+      <div style="position: absolute; top: -20px; left: 50%; transform: translateX(-50%) rotate(${heading}deg); transform-origin: center bottom;">
+        <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #f59e0b;"></div>
+      </div>
+      
+      <div style="
+        width: 40px; 
+        height: 40px; 
+        border-radius: 50%; 
+        display: flex; 
+        align-items: center; 
+        justify-content: center; 
+        font-weight: bold; 
+        font-size: 14px;
+        ${isCurrentUser 
+          ? 'background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #1a1a2e; box-shadow: 0 0 20px rgba(245, 158, 11, 0.4);' 
+          : isOnline 
+            ? 'background: #1e1e2e; border: 2px solid #f59e0b; color: #fafaf9;'
+            : 'background: #262630; border: 2px solid #4a4a5a; color: #6b6b7b;'
+        }
+        position: relative;
+      ">
+        ${rider.name.charAt(0)}
+        <div style="
+          position: absolute; 
+          bottom: -2px; 
+          right: -2px; 
+          width: 12px; 
+          height: 12px; 
+          border-radius: 50%; 
+          border: 2px solid #1e1e2e;
+          background: ${isOnline ? '#22c55e' : '#6b7280'};
+          ${isOnline ? 'box-shadow: 0 0 10px rgba(34, 197, 94, 0.5);' : ''}
+        "></div>
+      </div>
+      
+      <div style="
+        position: absolute; 
+        top: 44px; 
+        left: 50%; 
+        transform: translateX(-50%); 
+        white-space: nowrap;
+        padding: 2px 8px;
+        background: rgba(30, 30, 46, 0.95);
+        font-size: 11px;
+        border-radius: 6px;
+        font-weight: 500;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: #fafaf9;
+      ">
+        ${Math.round(speed)} km/h
+      </div>
+    </div>
+  `;
+
+  return L.divIcon({
+    className: 'custom-rider-marker',
+    html: iconHtml,
+    iconSize: [40, 70],
+    iconAnchor: [20, 35]
+  });
+}
+
+function createDestinationIcon(address: string): L.DivIcon {
+  return L.divIcon({
+    className: 'destination-marker',
+    html: `
+      <div style="position: relative;">
+        <div style="
+          width: 40px; 
+          height: 40px; 
+          background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); 
+          border-radius: 50%; 
+          display: flex; 
+          align-items: center; 
+          justify-content: center; 
+          box-shadow: 0 4px 12px rgba(245, 158, 11, 0.4);
+          animation: bounce 1s infinite;
+        ">
+          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 11 22 2 13 21 11 13 3 11"/>
+          </svg>
+        </div>
+        <div style="
+          position: absolute; 
+          top: 44px; 
+          left: 50%; 
+          transform: translateX(-50%); 
+          white-space: nowrap;
+          padding: 4px 8px;
+          background: rgba(30, 30, 46, 0.95);
+          font-size: 11px;
+          border-radius: 6px;
+          font-weight: 500;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+          color: #fafaf9;
+        ">
+          ${address}
+        </div>
+      </div>
+    `,
+    iconSize: [40, 70],
+    iconAnchor: [20, 20]
+  });
+}
+
+function createWaypointIcon(index: number, type: string): L.DivIcon {
+  const colors: Record<string, string> = {
+    fuel: '#3b82f6',
+    rest: '#22c55e',
+    scenic: '#a855f7',
+    custom: '#6b7280'
+  };
+  const color = colors[type] || colors.custom;
+
+  return L.divIcon({
+    className: 'waypoint-marker',
+    html: `
+      <div style="
+        width: 32px; 
+        height: 32px; 
+        background: ${color}; 
+        border-radius: 50%; 
+        display: flex; 
+        align-items: center; 
+        justify-content: center; 
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        border: 2px solid white;
+        color: white;
+        font-size: 12px;
+        font-weight: bold;
+      ">
+        ${index + 1}
+      </div>
+    `,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16]
+  });
+}
+
 // Component to capture map instance and handle controls
 function MapController({ 
   followMode, 
@@ -83,83 +232,6 @@ function MapController({
   return null;
 }
 
-function DestinationMarker({ position, address }: { position: { lat: number; lng: number }; address: string }) {
-  const map = useMap();
-  const markerRef = useRef<L.Marker | null>(null);
-
-  useEffect(() => {
-    const icon = L.divIcon({
-      className: 'destination-marker',
-      html: `
-        <div class="relative animate-bounce">
-          <div class="w-10 h-10 bg-gradient-to-br from-amber-500 to-orange-500 rounded-full flex items-center justify-center shadow-lg">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-white">
-              <polygon points="3 11 22 2 13 21 11 13 3 11"/>
-            </svg>
-          </div>
-          <div class="absolute top-10 left-1/2 -translate-x-1/2 whitespace-nowrap">
-            <span class="px-2 py-1 bg-card/95 backdrop-blur text-xs rounded-lg font-medium shadow-lg text-foreground">
-              ${address}
-            </span>
-          </div>
-        </div>
-      `,
-      iconSize: [40, 60],
-      iconAnchor: [20, 40]
-    });
-
-    markerRef.current = L.marker([position.lat, position.lng], { icon }).addTo(map);
-
-    return () => {
-      if (markerRef.current) {
-        map.removeLayer(markerRef.current);
-      }
-    };
-  }, [map, position, address]);
-
-  return null;
-}
-
-function WaypointMarkers({ waypoints }: { waypoints: Waypoint[] }) {
-  const map = useMap();
-  const markersRef = useRef<L.Marker[]>([]);
-
-  useEffect(() => {
-    markersRef.current.forEach(marker => map.removeLayer(marker));
-    markersRef.current = [];
-
-    waypoints.forEach((waypoint, index) => {
-      const typeColors: Record<string, string> = {
-        fuel: 'from-blue-500 to-blue-600',
-        rest: 'from-green-500 to-green-600',
-        scenic: 'from-purple-500 to-purple-600',
-        custom: 'from-gray-500 to-gray-600'
-      };
-
-      const icon = L.divIcon({
-        className: 'waypoint-marker',
-        html: `
-          <div class="w-8 h-8 bg-gradient-to-br ${typeColors[waypoint.type] || typeColors.custom} rounded-full flex items-center justify-center shadow-lg border-2 border-white">
-            <span class="text-white text-xs font-bold">${index + 1}</span>
-          </div>
-        `,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16]
-      });
-
-      const marker = L.marker([waypoint.lat, waypoint.lng], { icon }).addTo(map);
-      marker.bindPopup(`<b>${waypoint.name}</b><br/>${waypoint.type}`);
-      markersRef.current.push(marker);
-    });
-
-    return () => {
-      markersRef.current.forEach(marker => map.removeLayer(marker));
-    };
-  }, [map, waypoints]);
-
-  return null;
-}
-
 export function LiveMap({
   riders,
   currentUserId,
@@ -185,14 +257,12 @@ export function LiveMap({
   const handleZoomIn = useCallback(() => {
     if (mapRef.current) {
       mapRef.current.zoomIn();
-      setZoom(mapRef.current.getZoom());
     }
   }, []);
 
   const handleZoomOut = useCallback(() => {
     if (mapRef.current) {
       mapRef.current.zoomOut();
-      setZoom(mapRef.current.getZoom());
     }
   }, []);
 
@@ -259,26 +329,56 @@ export function LiveMap({
 
         {/* Route polyline */}
         {showRoute && routePoints.length >= 2 && (
-          <RoutePolyline points={routePoints} />
+          <Polyline
+            positions={routePoints}
+            pathOptions={{
+              color: '#f59e0b',
+              weight: 4,
+              opacity: 0.8
+            }}
+          />
         )}
 
         {/* Rider markers */}
         {riders.map(rider => (
-          <RiderMarker
+          <Marker
             key={rider.id}
-            rider={rider}
-            isCurrentUser={rider.id === currentUserId}
-          />
+            position={[rider.location.lat, rider.location.lng]}
+            icon={createRiderIcon(rider, rider.id === currentUserId)}
+            zIndexOffset={rider.id === currentUserId ? 1000 : 100}
+          >
+            <Popup>
+              <div style={{ textAlign: 'center', minWidth: '100px' }}>
+                <strong>{rider.name}</strong><br/>
+                <span style={{ color: rider.stats.isOnline ? '#22c55e' : '#6b7280' }}>
+                  {rider.stats.isOnline ? '● Online' : '○ Offline'}
+                </span><br/>
+                <span>{Math.round(rider.location.speed)} km/h</span><br/>
+                <span>🔋 {rider.stats.batteryLevel}%</span>
+              </div>
+            </Popup>
+          </Marker>
         ))}
 
         {/* Waypoint markers */}
-        <WaypointMarkers waypoints={waypoints} />
+        {waypoints.map((waypoint, index) => (
+          <Marker
+            key={waypoint.id}
+            position={[waypoint.lat, waypoint.lng]}
+            icon={createWaypointIcon(index, waypoint.type)}
+          >
+            <Popup>
+              <strong>{waypoint.name}</strong><br/>
+              {waypoint.type}
+            </Popup>
+          </Marker>
+        ))}
 
         {/* Destination marker */}
         {destination && (
-          <DestinationMarker 
-            position={{ lat: destination.lat, lng: destination.lng }} 
-            address={destination.address}
+          <Marker
+            position={[destination.lat, destination.lng]}
+            icon={createDestinationIcon(destination.address)}
           />
         )}
       </MapContainer>
