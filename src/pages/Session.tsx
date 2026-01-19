@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { GroupProvider, useGroup } from "@/contexts/GroupContext";
 import { GroupHeader } from "@/components/GroupHeader";
 import { LiveMap } from "@/components/LiveMap";
 import { SpeedDisplay } from "@/components/SpeedDisplay";
@@ -15,34 +17,32 @@ import { RideRecorder } from "@/components/RideRecorder";
 import { WaypointManager } from "@/components/WaypointManager";
 import { RideHistory } from "@/components/RideHistory";
 import { TurnByTurnCompact } from "@/components/TurnByTurn";
-import { useGeolocation } from "@/hooks/useGeolocation";
 import { useToast } from "@/hooks/use-toast";
-import { ChevronUp, ChevronDown, Users, Mic, MessageCircle, History, Route } from "lucide-react";
+import { ChevronUp, ChevronDown, Users, Mic, MessageCircle, History, Route, Loader2 } from "lucide-react";
 import type { Group, WeatherData, NavigationPoint } from "@/types";
 
+const mockWeather: WeatherData = { temp: 24, condition: "clear", humidity: 45, windSpeed: 12, windDirection: 180 };
+const mockTurnInstruction = { id: "1", type: "right" as const, instruction: "Turn right onto Mountain Rd", distance: "500m", isNext: true };
+
+// Fallback mock data for demo when not authenticated
 const mockGroup: Group = {
-  id: "1",
-  name: "Weekend Warriors",
-  code: "RIDE42",
+  id: "demo",
+  name: "Demo Ride",
+  code: "DEMO01",
   leaderId: "1",
   destination: { lat: 34.0522, lng: -118.2437, address: "Mountain Peak Cafe" },
   speedLimit: 80,
   status: "active",
   riders: [
-    { id: "1", name: "Alex", location: { lat: 34.05, lng: -118.24, speed: 65, heading: 45, accuracy: 10, timestamp: Date.now() }, stats: { eta: "25 min", distanceToDest: 12.5, isOnline: true, batteryLevel: 85 }, breadcrumbs: [] },
+    { id: "1", name: "You", location: { lat: 34.05, lng: -118.24, speed: 65, heading: 45, accuracy: 10, timestamp: Date.now() }, stats: { eta: "25 min", distanceToDest: 12.5, isOnline: true, batteryLevel: 85 }, breadcrumbs: [] },
     { id: "2", name: "Jordan", location: { lat: 34.048, lng: -118.238, speed: 58, heading: 42, accuracy: 15, timestamp: Date.now() }, stats: { eta: "28 min", distanceToDest: 13.2, isOnline: true, batteryLevel: 62 }, breadcrumbs: [] },
-    { id: "3", name: "Sam", location: { lat: 34.046, lng: -118.235, speed: 72, heading: 48, accuracy: 12, timestamp: Date.now() }, stats: { eta: "22 min", distanceToDest: 11.8, isOnline: true, batteryLevel: 34 }, breadcrumbs: [] },
-    { id: "4", name: "Riley", location: { lat: 34.044, lng: -118.232, speed: 0, heading: 0, accuracy: 20, timestamp: Date.now() - 60000 }, stats: { eta: "--", distanceToDest: 14.5, isOnline: false, batteryLevel: 15 }, breadcrumbs: [] }
   ],
   createdAt: Date.now(),
   waypoints: []
 };
 
-const mockWeather: WeatherData = { temp: 24, condition: "clear", humidity: 45, windSpeed: 12, windDirection: 180 };
-const mockTurnInstruction = { id: "1", type: "right" as const, instruction: "Turn right onto Mountain Rd", distance: "500m", isNext: true };
-
-const Session = () => {
-  const [group, setGroup] = useState<Group>(mockGroup);
+function SessionContent() {
+  const { group, riders, currentRiderId, loading, error, geolocation } = useGroup();
   const [followMode, setFollowMode] = useState(true);
   const [showRiderList, setShowRiderList] = useState(false);
   const [showVoiceChat, setShowVoiceChat] = useState(false);
@@ -54,28 +54,68 @@ const Session = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [showNavigation, setShowNavigation] = useState(true);
+  const [localWaypoints, setLocalWaypoints] = useState<Group['waypoints']>([]);
   const { toast } = useToast();
-  const geo = useGeolocation();
 
-  const currentUserId = "2";
-  const currentSpeed = geo.speed || 58;
-  const ridersOnline = group.riders.filter(r => r.stats.isOnline).length;
+  // Use real data or fallback to mock for demo
+  const activeGroup = group || mockGroup;
+  const activeRiders = riders.length > 0 ? riders : mockGroup.riders;
+  const currentUserId = currentRiderId || "1";
+  const currentSpeed = geolocation.speed || 58;
+  const ridersOnline = activeRiders.filter(r => r.stats.isOnline).length;
 
   const handleSOS = () => toast({ title: "🚨 SOS Alert Sent!", description: "All group members have been notified.", variant: "destructive" });
   const handleWaitForMe = () => toast({ title: "✋ Wait Alert Sent", description: "The group leader has been notified." });
-  const handleShareCode = () => { navigator.clipboard?.writeText(group.code); toast({ title: "Code Copied!", description: `Share "${group.code}" with riders.` }); };
+  const handleShareCode = () => { navigator.clipboard?.writeText(activeGroup.code); toast({ title: "Code Copied!", description: `Share "${activeGroup.code}" with riders.` }); };
   const handleSelectDestination = (point: NavigationPoint) => { toast({ title: "Destination Set", description: point.name }); setShowNavSearch(false); };
+
+  if (loading) {
+    return (
+      <div className="h-[100dvh] flex items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Loading ride session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && !group) {
+    // Show demo mode if there's an error (likely not authenticated)
+    console.log('Session error, using demo mode:', error);
+  }
+
+  const waypoints = activeGroup.waypoints || localWaypoints || [];
 
   return (
     <div className="h-[100dvh] flex flex-col bg-background overflow-hidden">
-      <GroupHeader group={group} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={() => window.location.href = "/"} />
+      <GroupHeader group={activeGroup} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={() => window.location.href = "/"} />
 
       <div className="flex-1 relative overflow-hidden">
-        <LiveMap riders={group.riders} currentUserId={currentUserId} followMode={followMode} onToggleFollow={() => setFollowMode(!followMode)} heading={geo.heading || 45} destination={group.destination} waypoints={group.waypoints} className="absolute inset-0" />
+        <LiveMap 
+          riders={activeRiders} 
+          currentUserId={currentUserId} 
+          followMode={followMode} 
+          onToggleFollow={() => setFollowMode(!followMode)} 
+          heading={geolocation.heading || 45} 
+          destination={activeGroup.destination} 
+          waypoints={waypoints} 
+          className="absolute inset-0" 
+        />
+
+        {/* Connection status indicator */}
+        {group && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20">
+            <div className="glass-card px-3 py-1 flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+              <span className="text-xs text-muted-foreground">Live</span>
+            </div>
+          </div>
+        )}
 
         {/* Top overlays */}
         <div className="absolute top-3 left-3 right-3 flex gap-2 z-10">
-          <SpeedDisplay speed={currentSpeed} speedLimit={group.speedLimit} className="flex-1 max-w-[120px]" />
+          <SpeedDisplay speed={currentSpeed} speedLimit={activeGroup.speedLimit} className="flex-1 max-w-[120px]" />
           {showNavigation && <TurnByTurnCompact currentInstruction={mockTurnInstruction} distanceToTurn="500m" className="flex-1" />}
           <WeatherWidget weather={mockWeather} className="hidden sm:flex" />
         </div>
@@ -96,7 +136,7 @@ const Session = () => {
           <AlertButton type="sos" onAlert={handleSOS} size="md" />
         </div>
 
-        {showVoiceChat && <VoiceChat riders={group.riders} currentUserId={currentUserId} className="absolute bottom-32 left-3 right-16 z-10" />}
+        {showVoiceChat && <VoiceChat riders={activeRiders} currentUserId={currentUserId} className="absolute bottom-32 left-3 right-16 z-10" />}
       </div>
 
       {/* Bottom panel */}
@@ -105,18 +145,18 @@ const Session = () => {
 
         <div className="absolute -top-10 left-1/2 -translate-x-1/2 flex gap-2 z-10">
           <button onClick={() => setShowRiderList(!showRiderList)} className="glass-card px-3 py-2 flex items-center gap-2 text-sm">
-            <Users className="w-4 h-4" /><span>{ridersOnline}/{group.riders.length}</span>
+            <Users className="w-4 h-4" /><span>{ridersOnline}/{activeRiders.length}</span>
             {showRiderList ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </button>
           <button onClick={() => setShowHistory(true)} className="glass-card px-3 py-2 flex items-center gap-2 text-sm"><History className="w-4 h-4" /></button>
           {!isRecording && <button onClick={() => setIsRecording(true)} className="glass-card px-3 py-2 text-sm text-primary font-medium">● REC</button>}
         </div>
 
-        <StatsBar eta="25 min" distance={12.5} ridersOnline={ridersOnline} totalRiders={group.riders.length} weather={mockWeather} />
+        <StatsBar eta="25 min" distance={12.5} ridersOnline={ridersOnline} totalRiders={activeRiders.length} weather={mockWeather} />
 
         {showRiderList && (
           <div className="max-h-[40vh] overflow-y-auto p-3 space-y-2 border-t border-border/50 bg-background/95 backdrop-blur animate-fade-in">
-            {group.riders.map((rider) => <RiderCard key={rider.id} rider={rider} isLeader={rider.id === group.leaderId} isCurrentUser={rider.id === currentUserId} />)}
+            {activeRiders.map((rider) => <RiderCard key={rider.id} rider={rider} isLeader={rider.id === activeGroup.leaderId} isCurrentUser={rider.id === currentUserId} />)}
           </div>
         )}
       </div>
@@ -124,10 +164,30 @@ const Session = () => {
       {/* Modals */}
       {showNavSearch && <NavigationSearch onSelectDestination={handleSelectDestination} onGoToLocation={() => { toast({ title: "Centering..." }); setShowNavSearch(false); }} onClose={() => setShowNavSearch(false)} />}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
-      {showChat && <GroupChat riders={group.riders} currentUserId={currentUserId} groupName={group.name} onClose={() => setShowChat(false)} onShareLocation={handleShareCode} />}
-      {showWaypoints && <WaypointManager waypoints={group.waypoints || []} destination={group.destination} onAddWaypoint={(wp) => setGroup(g => ({ ...g, waypoints: [...(g.waypoints || []), { ...wp, id: Date.now().toString() }] }))} onRemoveWaypoint={(id) => setGroup(g => ({ ...g, waypoints: g.waypoints?.filter(w => w.id !== id) }))} onReorderWaypoints={() => {}} onNavigateToWaypoint={() => toast({ title: "Navigating..." })} onClose={() => setShowWaypoints(false)} />}
+      {showChat && <GroupChat riders={activeRiders} currentUserId={currentUserId} groupName={activeGroup.name} onClose={() => setShowChat(false)} onShareLocation={handleShareCode} />}
+      {showWaypoints && <WaypointManager 
+        waypoints={waypoints} 
+        destination={activeGroup.destination} 
+        onAddWaypoint={(wp) => setLocalWaypoints(prev => [...(prev || []), { ...wp, id: Date.now().toString() }])} 
+        onRemoveWaypoint={(id) => setLocalWaypoints(prev => prev?.filter(w => w.id !== id))} 
+        onReorderWaypoints={() => {}} 
+        onNavigateToWaypoint={() => toast({ title: "Navigating..." })} 
+        onClose={() => setShowWaypoints(false)} 
+      />}
       {showHistory && <RideHistory onClose={() => setShowHistory(false)} onViewRide={() => {}} />}
     </div>
+  );
+}
+
+const Session = () => {
+  const [searchParams] = useSearchParams();
+  const groupId = searchParams.get('groupId');
+  const groupCode = searchParams.get('code');
+
+  return (
+    <GroupProvider groupId={groupId} groupCode={groupCode}>
+      <SessionContent />
+    </GroupProvider>
   );
 };
 
