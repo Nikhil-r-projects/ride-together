@@ -14,13 +14,257 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      gps_data: {
+        Row: {
+          accuracy: number | null
+          altitude: number | null
+          group_membership_id: string
+          heading: number | null
+          id: string
+          lat: number
+          lng: number
+          recorded_at: string
+          speed: number | null
+        }
+        Insert: {
+          accuracy?: number | null
+          altitude?: number | null
+          group_membership_id: string
+          heading?: number | null
+          id?: string
+          lat: number
+          lng: number
+          recorded_at?: string
+          speed?: number | null
+        }
+        Update: {
+          accuracy?: number | null
+          altitude?: number | null
+          group_membership_id?: string
+          heading?: number | null
+          id?: string
+          lat?: number
+          lng?: number
+          recorded_at?: string
+          speed?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gps_data_group_membership_id_fkey"
+            columns: ["group_membership_id"]
+            isOneToOne: false
+            referencedRelation: "group_memberships"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      group_memberships: {
+        Row: {
+          group_id: string
+          id: string
+          invited_by: string | null
+          joined_at: string
+          rider_id: string
+          role: string
+        }
+        Insert: {
+          group_id: string
+          id?: string
+          invited_by?: string | null
+          joined_at?: string
+          rider_id: string
+          role?: string
+        }
+        Update: {
+          group_id?: string
+          id?: string
+          invited_by?: string | null
+          joined_at?: string
+          rider_id?: string
+          role?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "group_memberships_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "group_memberships_invited_by_fkey"
+            columns: ["invited_by"]
+            isOneToOne: false
+            referencedRelation: "riders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "group_memberships_rider_id_fkey"
+            columns: ["rider_id"]
+            isOneToOne: false
+            referencedRelation: "riders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      groups: {
+        Row: {
+          code: string
+          created_at: string
+          description: string | null
+          destination_address: string | null
+          destination_lat: number | null
+          destination_lng: number | null
+          id: string
+          is_public: boolean | null
+          name: string
+          owner_id: string
+          speed_limit: number | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+          description?: string | null
+          destination_address?: string | null
+          destination_lat?: number | null
+          destination_lng?: number | null
+          id?: string
+          is_public?: boolean | null
+          name: string
+          owner_id: string
+          speed_limit?: number | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          description?: string | null
+          destination_address?: string | null
+          destination_lat?: number | null
+          destination_lng?: number | null
+          id?: string
+          is_public?: boolean | null
+          name?: string
+          owner_id?: string
+          speed_limit?: number | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "groups_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "riders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      riders: {
+        Row: {
+          avatar_url: string | null
+          battery_level: number | null
+          created_at: string
+          display_name: string | null
+          id: string
+          is_online: boolean | null
+          updated_at: string
+          user_id: string
+          username: string
+        }
+        Insert: {
+          avatar_url?: string | null
+          battery_level?: number | null
+          created_at?: string
+          display_name?: string | null
+          id?: string
+          is_online?: boolean | null
+          updated_at?: string
+          user_id: string
+          username: string
+        }
+        Update: {
+          avatar_url?: string | null
+          battery_level?: number | null
+          created_at?: string
+          display_name?: string | null
+          id?: string
+          is_online?: boolean | null
+          updated_at?: string
+          user_id?: string
+          username?: string
+        }
+        Relationships: []
+      }
+      waypoints: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          distance: number | null
+          eta: string | null
+          group_id: string
+          id: string
+          lat: number
+          lng: number
+          name: string
+          order_index: number | null
+          type: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          distance?: number | null
+          eta?: string | null
+          group_id: string
+          id?: string
+          lat: number
+          lng: number
+          name: string
+          order_index?: number | null
+          type?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          distance?: number | null
+          eta?: string | null
+          group_id?: string
+          id?: string
+          lat?: number
+          lng?: number
+          name?: string
+          order_index?: number | null
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "waypoints_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "riders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "waypoints_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      get_user_rider_id: { Args: never; Returns: string }
+      is_group_admin: { Args: { group_uuid: string }; Returns: boolean }
+      is_group_member: { Args: { group_uuid: string }; Returns: boolean }
+      is_group_owner: { Args: { group_uuid: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never
