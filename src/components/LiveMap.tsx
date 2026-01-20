@@ -15,6 +15,7 @@ interface LiveMapProps {
   destination?: { lat: number; lng: number; address: string } | null;
   waypoints?: Waypoint[];
   className?: string;
+  isLoadingLocation?: boolean;
 }
 
 type MapType = 'standard' | 'satellite' | 'terrain';
@@ -165,7 +166,8 @@ export function LiveMap({
   heading = 0,
   destination,
   waypoints = [],
-  className
+  className,
+  isLoadingLocation = false
 }: LiveMapProps) {
   const [mapType, setMapType] = useState<MapType>('standard');
   const [showRoute, setShowRoute] = useState(true);
@@ -173,11 +175,14 @@ export function LiveMap({
   const mapRef = useRef<L.Map | null>(null);
 
   const currentUser = riders.find(r => r.id === currentUserId);
-  const currentUserLocation = currentUser ? { lat: currentUser.location.lat, lng: currentUser.location.lng } : null;
+  const currentUserLocation = currentUser && currentUser.location.lat !== 0 && currentUser.location.lng !== 0 
+    ? { lat: currentUser.location.lat, lng: currentUser.location.lng } 
+    : null;
   
+  // Only use fallback when we truly have no location - center on first rider with valid coords or null island
   const defaultCenter: [number, number] = currentUserLocation 
     ? [currentUserLocation.lat, currentUserLocation.lng] 
-    : [34.05, -118.24];
+    : [20.5937, 78.9629]; // Center of India as a more neutral default
 
   const handleZoomIn = useCallback(() => {
     if (mapRef.current) {
@@ -308,13 +313,13 @@ export function LiveMap({
         )}
       </MapContainer>
 
-      {/* Compass widget */}
-      <div className="absolute top-4 left-4 z-[1000]">
+      {/* Compass widget - responsive positioning */}
+      <div className="absolute top-2 left-2 sm:top-4 sm:left-4 z-[1000]">
         <CompassWidget heading={heading} />
       </div>
 
-      {/* Map controls */}
-      <div className="absolute top-4 right-4 z-[1000]">
+      {/* Map controls - responsive positioning */}
+      <div className="absolute top-2 right-2 sm:top-4 sm:right-4 z-[1000]">
         <MapControls
           followMode={followMode}
           onToggleFollow={onToggleFollow}
@@ -327,27 +332,27 @@ export function LiveMap({
         />
       </div>
 
-      {/* Map legend */}
-      <div className="absolute bottom-4 left-4 glass-card p-3 z-[1000]">
-        <div className="flex items-center gap-4 text-xs">
-          <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 rounded-full bg-primary" />
+      {/* Map legend - responsive */}
+      <div className="absolute bottom-2 left-2 sm:bottom-4 sm:left-4 glass-card p-2 sm:p-3 z-[1000]">
+        <div className="flex items-center gap-2 sm:gap-4 text-[10px] sm:text-xs">
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <div className="w-2 h-2 sm:w-3 sm:h-3 rounded-full bg-primary" />
             <span className="text-muted-foreground">You</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 rounded-full bg-card border border-primary" />
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <div className="w-2 h-2 sm:w-3 sm:h-3 rounded-full bg-card border border-primary" />
             <span className="text-muted-foreground">Riders</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 rounded-full bg-accent" />
+          <div className="flex items-center gap-1 sm:gap-1.5 hidden sm:flex">
+            <div className="w-2 h-2 sm:w-3 sm:h-3 rounded-full bg-accent" />
             <span className="text-muted-foreground">Dest</span>
           </div>
         </div>
       </div>
 
-      {/* Zoom level indicator */}
-      <div className="absolute bottom-4 right-4 glass-card px-2 py-1 z-[1000]">
-        <span className="text-xs text-muted-foreground font-mono">
+      {/* Zoom level indicator - responsive */}
+      <div className="absolute bottom-2 right-2 sm:bottom-4 sm:right-4 glass-card px-1.5 py-0.5 sm:px-2 sm:py-1 z-[1000]">
+        <span className="text-[10px] sm:text-xs text-muted-foreground font-mono">
           {mapType.charAt(0).toUpperCase()}{mapType.slice(1)} • {zoom}x
         </span>
       </div>

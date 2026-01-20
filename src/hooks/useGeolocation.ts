@@ -9,6 +9,21 @@ interface GeolocationState {
   timestamp: number | null;
   error: string | null;
   loading: boolean;
+  permissionState: PermissionState | null;
+}
+
+// Get user-friendly error message from GeolocationPositionError
+function getErrorMessage(error: GeolocationPositionError): string {
+  switch (error.code) {
+    case error.PERMISSION_DENIED:
+      return "Location permission was denied. Please enable location access in your browser settings.";
+    case error.POSITION_UNAVAILABLE:
+      return "Location information is unavailable. Please check if GPS is enabled on your device.";
+    case error.TIMEOUT:
+      return "Location request timed out. Please try again or move to an area with better GPS signal.";
+    default:
+      return error.message || "An unknown error occurred while getting your location.";
+  }
 }
 
 export function useGeolocation(enableHighAccuracy = true) {
@@ -21,19 +36,41 @@ export function useGeolocation(enableHighAccuracy = true) {
     timestamp: null,
     error: null,
     loading: true,
+    permissionState: null,
   });
 
   const [watchId, setWatchId] = useState<number | null>(null);
+
+  // Check permission status
+  useEffect(() => {
+    if ('permissions' in navigator) {
+      navigator.permissions.query({ name: 'geolocation' }).then((result) => {
+        setState(prev => ({ ...prev, permissionState: result.state }));
+        
+        // Listen for permission changes
+        result.addEventListener('change', () => {
+          setState(prev => ({ ...prev, permissionState: result.state }));
+          if (result.state === 'granted') {
+            startTracking();
+          }
+        });
+      }).catch(() => {
+        // Permissions API not available, will rely on geolocation API directly
+      });
+    }
+  }, []);
 
   const startTracking = useCallback(() => {
     if (!navigator.geolocation) {
       setState(prev => ({
         ...prev,
-        error: 'Geolocation is not supported by your browser',
+        error: 'Geolocation is not supported by your browser. Please use a modern browser.',
         loading: false,
       }));
       return;
     }
+
+    setState(prev => ({ ...prev, loading: true, error: null }));
 
     const id = navigator.geolocation.watchPosition(
       (position) => {
@@ -46,19 +83,21 @@ export function useGeolocation(enableHighAccuracy = true) {
           timestamp: position.timestamp,
           error: null,
           loading: false,
+          permissionState: 'granted',
         });
       },
       (error) => {
         setState(prev => ({
           ...prev,
-          error: error.message,
+          error: getErrorMessage(error),
           loading: false,
+          permissionState: error.code === error.PERMISSION_DENIED ? 'denied' : prev.permissionState,
         }));
       },
       {
         enableHighAccuracy,
-        timeout: 10000,
-        maximumAge: 0,
+        timeout: 15000, // Increased timeout for slower devices
+        maximumAge: 5000, // Allow slightly cached positions
       }
     );
 
@@ -77,5 +116,11 @@ export function useGeolocation(enableHighAccuracy = true) {
     return () => stopTracking();
   }, []);
 
-  return { ...state, startTracking, stopTracking, isTracking: watchId !== null };
+  return { 
+    ...state, 
+    startTracking, 
+    stopTracking, 
+    isTracking: watchId !== null,
+    retry: startTracking 
+  };
 }
