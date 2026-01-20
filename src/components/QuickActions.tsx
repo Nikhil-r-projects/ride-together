@@ -30,7 +30,7 @@ export function QuickActions({
   className
 }: QuickActionsProps) {
   return (
-    <div className={cn("flex gap-2 overflow-x-auto pb-2 scrollbar-hide", className)}>
+    <div className={cn("flex gap-1.5 sm:gap-2 overflow-x-auto pb-2 scrollbar-hide -mx-1 px-1", className)}>
       <QuickActionButton
         icon={<Navigation2 className="w-4 h-4" />}
         label="Navigate"
@@ -78,14 +78,14 @@ function QuickActionButton({ icon, label, onClick, variant = 'default' }: QuickA
     <button
       onClick={onClick}
       className={cn(
-        "flex flex-col items-center gap-1 px-4 py-2 rounded-xl transition-all duration-200 shrink-0",
+        "flex flex-col items-center gap-0.5 sm:gap-1 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl transition-all duration-200 shrink-0 active:scale-95 touch-manipulation min-w-[56px] sm:min-w-[64px]",
         variant === 'primary' 
           ? "bg-primary text-primary-foreground shadow-lg shadow-primary/30" 
           : "bg-secondary/80 text-foreground hover:bg-secondary"
       )}
     >
       {icon}
-      <span className="text-xs font-medium">{label}</span>
+      <span className="text-[10px] sm:text-xs font-medium">{label}</span>
     </button>
   );
 }

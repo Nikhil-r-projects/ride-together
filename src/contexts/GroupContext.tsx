@@ -16,6 +16,8 @@ interface GroupContextValue {
     accuracy: number | null;
     error: string | null;
     loading: boolean;
+    permissionState: PermissionState | null;
+    retry: () => void;
   };
   joinGroup: (code: string) => Promise<{ groupId: string }>;
   createGroup: (name: string, isPublic?: boolean) => Promise<{ groupId: string; code: string }>;
