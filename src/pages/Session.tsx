@@ -233,7 +233,7 @@ function SessionContent() {
       </div>
 
       {/* Modals */}
-      {showNavSearch && <NavigationSearch onSelectDestination={handleSelectDestination} onGoToLocation={() => { toast({ title: "Centering..." }); setShowNavSearch(false); }} onClose={() => setShowNavSearch(false)} />}
+      {showNavSearch && <NavigationSearch onSelectDestination={handleSelectDestination} onGoToLocation={() => { toast({ title: "Centering..." }); setFollowMode(true); setShowNavSearch(false); }} onClose={() => setShowNavSearch(false)} userLocation={geolocation.latitude && geolocation.longitude ? { lat: geolocation.latitude, lng: geolocation.longitude } : null} />}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
       {showChat && <GroupChat riders={activeRiders} currentUserId={currentUserId} groupName={activeGroup.name} onClose={() => setShowChat(false)} onShareLocation={handleShareCode} />}
       {showWaypoints && <WaypointManager 

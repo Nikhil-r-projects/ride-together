@@ -1,0 +1,234 @@
+import { useState, useCallback } from 'react';
+
+interface GeocodingResult {
+  lat: number;
+  lng: number;
+  name: string;
+  displayName: string;
+  type: string;
+}
+
+interface ReverseGeocodingResult {
+  address: string;
+  city?: string;
+  state?: string;
+  country?: string;
+}
+
+export function useGeocoding() {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Forward geocoding: address/place name -> coordinates
+  const searchPlaces = useCallback(async (query: string, userLocation?: { lat: number; lng: number }): Promise<GeocodingResult[]> => {
+    if (!query.trim() || query.length < 2) {
+      return [];
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      // Build Nominatim search URL
+      const params = new URLSearchParams({
+        q: query,
+        format: 'json',
+        addressdetails: '1',
+        limit: '8',
+      });
+
+      // If user location available, bias results towards their area
+      if (userLocation) {
+        params.set('viewbox', `${userLocation.lng - 1},${userLocation.lat + 1},${userLocation.lng + 1},${userLocation.lat - 1}`);
+        params.set('bounded', '0'); // Don't strictly limit to viewbox, just prefer results in it
+      }
+
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+        {
+          headers: {
+            'Accept': 'application/json',
+            // Nominatim requires a User-Agent header
+            'User-Agent': 'RiderGroupApp/1.0'
+          }
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error('Geocoding request failed');
+      }
+
+      const data = await response.json();
+
+      const results: GeocodingResult[] = data.map((item: any) => ({
+        lat: parseFloat(item.lat),
+        lng: parseFloat(item.lon),
+        name: item.name || item.display_name.split(',')[0],
+        displayName: item.display_name,
+        type: item.type || item.class
+      }));
+
+      setLoading(false);
+      return results;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Search failed';
+      setError(errorMessage);
+      setLoading(false);
+      return [];
+    }
+  }, []);
+
+  // Reverse geocoding: coordinates -> address
+  const getAddressFromCoords = useCallback(async (lat: number, lng: number): Promise<ReverseGeocodingResult | null> => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const params = new URLSearchParams({
+        lat: lat.toString(),
+        lon: lng.toString(),
+        format: 'json',
+        addressdetails: '1',
+      });
+
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?${params.toString()}`,
+        {
+          headers: {
+            'Accept': 'application/json',
+            'User-Agent': 'RiderGroupApp/1.0'
+          }
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error('Reverse geocoding failed');
+      }
+
+      const data = await response.json();
+
+      if (data.error) {
+        throw new Error(data.error);
+      }
+
+      const address = data.address || {};
+      
+      const result: ReverseGeocodingResult = {
+        address: data.display_name || 'Unknown location',
+        city: address.city || address.town || address.village || address.suburb,
+        state: address.state,
+        country: address.country
+      };
+
+      setLoading(false);
+      return result;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Reverse geocoding failed';
+      setError(errorMessage);
+      setLoading(false);
+      return null;
+    }
+  }, []);
+
+  // Search for nearby places of a specific type
+  const searchNearbyPlaces = useCallback(async (
+    type: 'fuel' | 'restaurant' | 'cafe' | 'parking' | 'hospital',
+    userLocation: { lat: number; lng: number },
+    radiusKm: number = 10
+  ): Promise<GeocodingResult[]> => {
+    setLoading(true);
+    setError(null);
+
+    // Map our types to Nominatim amenity types
+    const amenityMap: Record<string, string> = {
+      fuel: 'fuel',
+      restaurant: 'restaurant',
+      cafe: 'cafe',
+      parking: 'parking',
+      hospital: 'hospital'
+    };
+
+    try {
+      // Use Overpass API for POI search (more reliable for nearby places)
+      const overpassQuery = `
+        [out:json][timeout:10];
+        (
+          node["amenity"="${amenityMap[type]}"](around:${radiusKm * 1000},${userLocation.lat},${userLocation.lng});
+        );
+        out body 8;
+      `;
+
+      const response = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: `data=${encodeURIComponent(overpassQuery)}`
+      });
+
+      if (!response.ok) {
+        throw new Error('Nearby search failed');
+      }
+
+      const data = await response.json();
+
+      const results: GeocodingResult[] = data.elements.map((item: any) => {
+        const distance = calculateDistance(
+          userLocation.lat,
+          userLocation.lng,
+          item.lat,
+          item.lon
+        );
+        
+        return {
+          lat: item.lat,
+          lng: item.lon,
+          name: item.tags?.name || `${type.charAt(0).toUpperCase() + type.slice(1)} Station`,
+          displayName: item.tags?.name || `${distance.toFixed(1)} km away`,
+          type: type
+        };
+      });
+
+      // Sort by distance
+      results.sort((a, b) => {
+        const distA = calculateDistance(userLocation.lat, userLocation.lng, a.lat, a.lng);
+        const distB = calculateDistance(userLocation.lat, userLocation.lng, b.lat, b.lng);
+        return distA - distB;
+      });
+
+      setLoading(false);
+      return results;
+    } catch (err) {
+      // Fallback to Nominatim if Overpass fails
+      console.warn('Overpass API failed, falling back to Nominatim');
+      return searchPlaces(`${type} near me`, userLocation);
+    }
+  }, [searchPlaces]);
+
+  return {
+    searchPlaces,
+    getAddressFromCoords,
+    searchNearbyPlaces,
+    loading,
+    error
+  };
+}
+
+// Haversine formula to calculate distance between two points
+function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371; // Earth's radius in km
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = 
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * 
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function toRad(deg: number): number {
+  return deg * (Math.PI / 180);
+}
+
+export { calculateDistance };
