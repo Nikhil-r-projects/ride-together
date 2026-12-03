@@ -163,6 +163,54 @@ export type Database = {
           },
         ]
       }
+      messages: {
+        Row: {
+          content: string
+          created_at: string
+          group_id: string
+          id: string
+          lat: number | null
+          lng: number | null
+          rider_id: string | null
+          type: string
+        }
+        Insert: {
+          content: string
+          created_at?: string
+          group_id: string
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          rider_id?: string | null
+          type?: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          group_id?: string
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          rider_id?: string | null
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "messages_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_rider_id_fkey"
+            columns: ["rider_id"]
+            isOneToOne: false
+            referencedRelation: "riders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       riders: {
         Row: {
           avatar_url: string | null
@@ -265,6 +313,7 @@ export type Database = {
       is_group_admin: { Args: { group_uuid: string }; Returns: boolean }
       is_group_member: { Args: { group_uuid: string }; Returns: boolean }
       is_group_owner: { Args: { group_uuid: string }; Returns: boolean }
+      join_group_by_code: { Args: { group_code: string }; Returns: string }
     }
     Enums: {
       [_ in never]: never

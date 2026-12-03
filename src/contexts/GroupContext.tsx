@@ -1,11 +1,13 @@
 import React, { createContext, useContext, ReactNode } from 'react';
 import { useGroupSession } from '@/hooks/useGroupSession';
-import type { Group, Rider } from '@/types';
+import type { Group, Rider, Waypoint } from '@/types';
 
 interface GroupContextValue {
   group: Group | null;
   riders: Rider[];
   currentRiderId: string | null;
+  groupId: string | null;
+  isLeader: boolean;
   loading: boolean;
   error: string | null;
   geolocation: {
@@ -21,6 +23,9 @@ interface GroupContextValue {
   };
   joinGroup: (code: string) => Promise<{ groupId: string }>;
   createGroup: (name: string, isPublic?: boolean) => Promise<{ groupId: string; code: string }>;
+  setDestination: (dest: { lat: number; lng: number; address: string } | null) => Promise<void>;
+  addWaypoint: (wp: Omit<Waypoint, 'id'>) => Promise<void>;
+  removeWaypoint: (id: string) => Promise<void>;
   refetch: () => Promise<void>;
 }
 

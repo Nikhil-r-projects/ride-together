@@ -1,7 +1,15 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useToast } from "@/hooks/use-toast";
+import { createGroup, joinGroup } from "@/lib/groupApi";
+import { getSavedRiderName, saveRiderName } from "@/lib/riderAuth";
 import { 
+  Loader2,
+  User,
+  PlayCircle,
+
   Users, 
   MapPin, 
   Navigation, 
@@ -12,15 +20,48 @@ import {
 } from "lucide-react";
 
 const Index = () => {
+  const navigate = useNavigate();
+  const { toast } = useToast();
   const [groupCode, setGroupCode] = useState("");
+  const [riderName, setRiderName] = useState(getSavedRiderName());
+  const [rideName, setRideName] = useState("");
+  const [busy, setBusy] = useState<"create" | "join" | null>(null);
 
-  const handleCreateGroup = () => {
-    window.location.href = "/session";
+  const requireName = () => {
+    const name = riderName.trim();
+    if (!name) {
+      toast({ title: "Enter your name first", description: "So the group knows who you are." });
+      return null;
+    }
+    saveRiderName(name);
+    return name;
   };
 
-  const handleJoinGroup = () => {
-    if (groupCode.trim()) {
-      window.location.href = "/session";
+  const handleCreateGroup = async () => {
+    const name = requireName();
+    if (!name) return;
+    setBusy("create");
+    try {
+      const { groupId } = await createGroup(rideName || `${name}'s Ride`, name);
+      navigate(`/session?groupId=${groupId}`);
+    } catch (err) {
+      toast({ title: "Couldn't create ride", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleJoinGroup = async () => {
+    const name = requireName();
+    if (!name || groupCode.trim().length < 4) return;
+    setBusy("join");
+    try {
+      const { groupId } = await joinGroup(groupCode, name);
+      navigate(`/session?groupId=${groupId}`);
+    } catch (err) {
+      toast({ title: "Couldn't join ride", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -48,20 +89,40 @@ const Index = () => {
 
         {/* Action Cards */}
         <div className="w-full max-w-md space-y-4 animate-slide-up" style={{ animationDelay: '200ms' }}>
+          {/* Rider name */}
+          <div className="glass-card p-4 flex items-center gap-3">
+            <User className="w-5 h-5 text-primary shrink-0" />
+            <Input
+              placeholder="Your name"
+              value={riderName}
+              onChange={(e) => setRiderName(e.target.value)}
+              maxLength={30}
+              aria-label="Your name"
+            />
+          </div>
+
           {/* Create Group */}
           <div className="glass-card p-6">
             <h2 className="font-display font-semibold text-lg mb-4 flex items-center gap-2">
               <Users className="w-5 h-5 text-primary" />
               Create a Ride
             </h2>
+            <Input
+              placeholder="Ride name (optional)"
+              value={rideName}
+              onChange={(e) => setRideName(e.target.value)}
+              maxLength={40}
+              className="mb-3"
+              aria-label="Ride name"
+            />
             <Button 
               variant="glow" 
               size="lg" 
               className="w-full"
               onClick={handleCreateGroup}
+              disabled={busy !== null}
             >
-              Start New Group
-              <ChevronRight className="w-5 h-5" />
+              {busy === "create" ? <Loader2 className="w-5 h-5 animate-spin" /> : <>Start New Group<ChevronRight className="w-5 h-5" /></>}
             </Button>
           </div>
 
@@ -76,6 +137,8 @@ const Index = () => {
                 placeholder="Enter group code"
                 value={groupCode}
                 onChange={(e) => setGroupCode(e.target.value.toUpperCase())}
+                onKeyDown={(e) => e.key === "Enter" && handleJoinGroup()}
+                aria-label="Group code"
                 className="font-mono text-lg tracking-widest uppercase"
                 maxLength={6}
               />
@@ -83,12 +146,20 @@ const Index = () => {
                 variant="outline" 
                 size="lg"
                 onClick={handleJoinGroup}
-                disabled={!groupCode.trim()}
+                disabled={groupCode.trim().length < 4 || busy !== null}
               >
-                Join
+                {busy === "join" ? <Loader2 className="w-5 h-5 animate-spin" /> : "Join"}
               </Button>
             </div>
           </div>
+
+          <button
+            onClick={() => navigate("/session")}
+            className="w-full flex items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors py-2"
+          >
+            <PlayCircle className="w-4 h-4" />
+            Try the demo without an account
+          </button>
         </div>
       </div>
 

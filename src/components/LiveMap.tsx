@@ -16,6 +16,8 @@ interface LiveMapProps {
   waypoints?: Waypoint[];
   className?: string;
   isLoadingLocation?: boolean;
+  /** Road-following route from the routing service ([lat, lng] pairs). Falls back to straight lines. */
+  routeGeometry?: [number, number][] | null;
 }
 
 type MapType = 'standard' | 'satellite' | 'terrain';
@@ -167,7 +169,8 @@ export function LiveMap({
   destination,
   waypoints = [],
   className,
-  isLoadingLocation = false
+  isLoadingLocation = false,
+  routeGeometry = null
 }: LiveMapProps) {
   const [mapType, setMapType] = useState<MapType>('standard');
   const [showRoute, setShowRoute] = useState(true);
@@ -203,8 +206,9 @@ export function LiveMap({
   }, [mapType]);
 
   const handleFocusGroup = useCallback(() => {
-    if (mapRef.current && riders.length > 0) {
-      const bounds = L.latLngBounds(riders.map(r => [r.location.lat, r.location.lng]));
+    const located = riders.filter(r => r.location.lat !== 0 || r.location.lng !== 0);
+    if (mapRef.current && located.length > 0) {
+      const bounds = L.latLngBounds(located.map(r => [r.location.lat, r.location.lng]));
       mapRef.current.fitBounds(bounds, { padding: [50, 50] });
     }
   }, [riders]);
@@ -225,14 +229,19 @@ export function LiveMap({
 
   const tileConfig = tileLayerConfigs[mapType];
 
+  // Riders that haven't sent a GPS fix yet sit at 0,0 — don't draw them
+  const visibleRiders = riders.filter(r => r.location.lat !== 0 || r.location.lng !== 0);
+
   // Build route points for polyline
-  const routePoints: [number, number][] = [];
-  if (currentUserLocation) {
+  const routePoints: [number, number][] = routeGeometry && routeGeometry.length >= 2 ? [...routeGeometry] : [];
+  if (routePoints.length === 0 && currentUserLocation) {
     routePoints.push([currentUserLocation.lat, currentUserLocation.lng]);
   }
-  waypoints.forEach(wp => routePoints.push([wp.lat, wp.lng]));
-  if (destination) {
-    routePoints.push([destination.lat, destination.lng]);
+  if (!routeGeometry || routeGeometry.length < 2) {
+    waypoints.forEach(wp => routePoints.push([wp.lat, wp.lng]));
+    if (destination) {
+      routePoints.push([destination.lat, destination.lng]);
+    }
   }
 
   return (
@@ -264,13 +273,14 @@ export function LiveMap({
             pathOptions={{
               color: '#f59e0b',
               weight: 4,
-              opacity: 0.8
+              opacity: 0.8,
+              dashArray: routeGeometry && routeGeometry.length >= 2 ? undefined : '8 8'
             }}
           />
         )}
 
         {/* Rider markers */}
-        {riders.map(rider => (
+        {visibleRiders.map(rider => (
           <Marker
             key={rider.id}
             position={[rider.location.lat, rider.location.lng]}

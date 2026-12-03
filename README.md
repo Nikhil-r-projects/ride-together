@@ -90,6 +90,18 @@ Fill in the necessary variables in your `.env` file to connect to required servi
 | `VITE_MAPMYINDIA_ATLAS_KEY` | No | MapMyIndia Atlas token (search). App falls back to Nominatim if missing. |
 | `VITE_MAPBOX_TOKEN` | No | Mapbox token for custom map tiles. App falls back to OpenStreetMap. |
 
+### 3b. Supabase setup (one time)
+1. **Run the migrations** in `supabase/migrations/` (Supabase dashboard → SQL Editor, oldest first, or `supabase db push`).
+2. **Enable anonymous sign-ins:** Authentication → Sign In / Providers → *Allow anonymous sign-ins*. Riders just type a name — no email or password.
+
+### How a ride works
+1. Enter your name → **Start New Group** creates a ride and makes you the leader.
+2. Tap **Share** in the header to send the invite link (`/session?code=XXXXXX`) or the 6-letter code.
+3. Friends open the link or type the code under **Join a Ride** — everyone appears live on the map.
+4. The leader picks the destination (search 🔍); everyone gets the road route, turn-by-turn, ETA and distance.
+5. **SOS** / **Wait** (hold the button) alert every rider instantly with your location; chat, waypoints and weather (Open-Meteo) are shared too.
+6. **Try the demo** on the home page runs everything locally without an account.
+
 ### 4. Run the App
 ```bash
 # Start the development server with hot-reloading

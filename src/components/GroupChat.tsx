@@ -10,7 +10,7 @@ interface Message {
   senderId: string;
   senderName: string;
   content: string;
-  type: 'text' | 'location' | 'image' | 'system';
+  type: 'text' | 'location' | 'image' | 'system' | 'sos' | 'wait_for_me';
   timestamp: number;
 }
 
@@ -20,6 +20,9 @@ interface GroupChatProps {
   groupName: string;
   onClose: () => void;
   onShareLocation: () => void;
+  /** Live messages from the group. When omitted the chat runs in local demo mode. */
+  messages?: Message[];
+  onSend?: (content: string) => Promise<void>;
   className?: string;
 }
 
@@ -46,9 +49,14 @@ export function GroupChat({
   groupName,
   onClose,
   onShareLocation,
+  messages: liveMessages,
+  onSend,
   className
 }: GroupChatProps) {
-  const [messages, setMessages] = useState<Message[]>(mockMessages);
+  const [localMessages, setLocalMessages] = useState<Message[]>(mockMessages);
+  const [sending, setSending] = useState(false);
+  const isLive = !!liveMessages && !!onSend;
+  const messages = isLive ? liveMessages! : localMessages;
   const [inputValue, setInputValue] = useState("");
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -61,8 +69,22 @@ export function GroupChat({
     scrollToBottom();
   }, [messages]);
 
-  const handleSend = () => {
-    if (!inputValue.trim()) return;
+  const handleSend = async () => {
+    if (!inputValue.trim() || sending) return;
+
+    if (isLive) {
+      setSending(true);
+      try {
+        await onSend!(inputValue.trim());
+        setInputValue("");
+        setShowQuickReplies(false);
+      } catch (err) {
+        console.error("Failed to send message", err);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     
     const newMessage: Message = {
       id: Date.now().toString(),
@@ -73,7 +95,7 @@ export function GroupChat({
       timestamp: Date.now()
     };
     
-    setMessages(prev => [...prev, newMessage]);
+    setLocalMessages(prev => [...prev, newMessage]);
     setInputValue("");
     setShowQuickReplies(false);
   };
@@ -134,6 +156,9 @@ export function GroupChat({
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {messages.length === 0 && (
+          <p className="text-center text-sm text-muted-foreground py-8">No messages yet — say hi to the group 👋</p>
+        )}
         {messages.map(message => (
           <MessageBubble
             key={message.id}
@@ -184,7 +209,7 @@ export function GroupChat({
             variant="glow" 
             size="icon"
             onClick={handleSend}
-            disabled={!inputValue.trim()}
+            disabled={!inputValue.trim() || sending}
           >
             <Send className="w-4 h-4" />
           </Button>
@@ -203,6 +228,19 @@ function MessageBubble({
   isOwn: boolean;
   formatTime: (timestamp: number) => string;
 }) {
+  if (message.type === 'sos' || message.type === 'wait_for_me') {
+    const isSos = message.type === 'sos';
+    return (
+      <div className={cn(
+        "mx-auto max-w-[90%] text-center rounded-xl px-4 py-2 border",
+        isSos ? "bg-destructive/15 border-destructive/40 text-destructive" : "bg-warning/15 border-warning/40"
+      )}>
+        <p className="text-sm font-semibold">{isSos ? "🚨" : "✋"} {message.senderName}: {message.content}</p>
+        <p className="text-[10px] opacity-70">{formatTime(message.timestamp)}</p>
+      </div>
+    );
+  }
+
   if (message.type === 'system') {
     return (
       <div className="text-center">

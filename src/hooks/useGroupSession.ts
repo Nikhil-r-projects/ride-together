@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { ensureRider } from '@/lib/riderAuth';
+import { createGroup as apiCreateGroup, joinGroup as apiJoinGroup } from '@/lib/groupApi';
 import { useGeolocation } from './useGeolocation';
 import { useRealtimeLocation } from './useRealtimeLocation';
 import { useLocationBroadcast } from './useLocationBroadcast';
@@ -24,6 +26,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
   const [membership, setMembership] = useState<GroupMembership | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [resolvedGroupId, setResolvedGroupId] = useState<string | null>(groupId);
 
   const geo = useGeolocation();
 
@@ -81,8 +84,8 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
   }, []);
 
   useRealtimeLocation({
-    groupId,
-    enabled: !!groupId && !!membership,
+    groupId: resolvedGroupId,
+    enabled: !!resolvedGroupId && !!membership,
     onLocationUpdate: handleLocationUpdate
   });
 
@@ -106,38 +109,25 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
   }, [geo.latitude, geo.longitude, geo.speed, geo.heading, membership, broadcast]);
 
   // Fetch group data
-  const fetchGroupData = useCallback(async () => {
+  const fetchGroupData = useCallback(async (silent: boolean = false) => {
     if (!groupId && !groupCode) {
       setLoading(false);
       return;
     }
 
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
 
-      // Get current user's rider profile
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        setError('Not authenticated');
-        setLoading(false);
-        return;
+      // Sign in (anonymously if needed) and get our rider profile
+      const riderId = await ensureRider();
+      const riderData = { id: riderId };
+      setCurrentRiderId(riderId);
+
+      // Opening a shared link with ?code=XXXX joins the ride automatically
+      if (!groupId && groupCode) {
+        await apiJoinGroup(groupCode);
       }
-
-      // Get rider profile
-      const { data: riderData, error: riderError } = await supabase
-        .from('riders')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
-
-      if (riderError || !riderData) {
-        setError('Rider profile not found');
-        setLoading(false);
-        return;
-      }
-
-      setCurrentRiderId(riderData.id);
 
       // Fetch group by ID or code
       let groupQuery = supabase.from('groups').select('*');
@@ -147,12 +137,13 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
         groupQuery = groupQuery.eq('code', groupCode);
       }
 
-      const { data: groupData, error: groupError } = await groupQuery.single();
+      const { data: groupData, error: groupError } = await groupQuery.maybeSingle();
       if (groupError || !groupData) {
         setError('Group not found');
         setLoading(false);
         return;
       }
+      setResolvedGroupId(groupData.id);
 
       // Fetch membership
       const { data: membershipData } = await supabase
@@ -160,8 +151,13 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
         .select('*')
         .eq('group_id', groupData.id)
         .eq('rider_id', riderData.id)
-        .single();
+        .maybeSingle();
 
+      if (!membershipData) {
+        setError('You are not a member of this ride');
+        setLoading(false);
+        return;
+      }
       setMembership(membershipData);
 
       // Fetch all group members with their latest locations
@@ -202,7 +198,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
             .eq('group_membership_id', member.id)
             .order('recorded_at', { ascending: false })
             .limit(1)
-            .single();
+            .maybeSingle();
 
           ridersMap.set(rider.id, {
             id: rider.id,
@@ -267,7 +263,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
       setLoading(false);
     } catch (err) {
       console.error('Error fetching group data:', err);
-      setError('Failed to load group data');
+      setError(err instanceof Error ? err.message : 'Failed to load group data');
       setLoading(false);
     }
   }, [groupId, groupCode]);
@@ -297,110 +293,84 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
     }
   }, [currentRiderId, updateOnlineStatus]);
 
-  // Join group
-  const joinGroup = useCallback(async (code: string) => {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
+  // Refetch quietly (no loading spinner) when the group, its members or waypoints change
+  const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const silentRefetch = useCallback(() => {
+    if (refetchTimer.current) clearTimeout(refetchTimer.current);
+    refetchTimer.current = setTimeout(() => {
+      void fetchGroupData(true);
+    }, 400);
+  }, [fetchGroupData]);
 
-      // Get rider profile
-      const { data: riderData, error: riderError } = await supabase
-        .from('riders')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
+  useEffect(() => {
+    if (!resolvedGroupId || !membership) return;
+    const channel = supabase
+      .channel(`group-meta-${resolvedGroupId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'groups', filter: `id=eq.${resolvedGroupId}` }, silentRefetch)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'group_memberships', filter: `group_id=eq.${resolvedGroupId}` }, silentRefetch)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'waypoints', filter: `group_id=eq.${resolvedGroupId}` }, silentRefetch)
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+      if (refetchTimer.current) clearTimeout(refetchTimer.current);
+    };
+  }, [resolvedGroupId, membership, silentRefetch]);
 
-      if (riderError || !riderData) throw new Error('Rider profile not found');
-
-      // Find group by code
-      const { data: groupData, error: groupError } = await supabase
-        .from('groups')
-        .select('id, is_public')
-        .eq('code', code)
-        .single();
-
-      if (groupError || !groupData) throw new Error('Group not found');
-
-      // Check if already a member
-      const { data: existingMembership } = await supabase
-        .from('group_memberships')
-        .select('id')
-        .eq('group_id', groupData.id)
-        .eq('rider_id', riderData.id)
-        .single();
-
-      if (existingMembership) {
-        return { groupId: groupData.id };
+  // Report battery level to the group when the browser supports it
+  useEffect(() => {
+    if (!currentRiderId) return;
+    const nav = navigator as Navigator & { getBattery?: () => Promise<{ level: number; addEventListener: (e: string, cb: () => void) => void; removeEventListener: (e: string, cb: () => void) => void }> };
+    if (!nav.getBattery) return;
+    let battery: Awaited<ReturnType<NonNullable<typeof nav.getBattery>>> | null = null;
+    const report = () => {
+      if (battery) {
+        supabase.from('riders').update({ battery_level: Math.round(battery.level * 100) }).eq('id', currentRiderId).then(() => {});
       }
+    };
+    nav.getBattery().then(b => { battery = b; report(); b.addEventListener('levelchange', report); }).catch(() => {});
+    return () => { battery?.removeEventListener('levelchange', report); };
+  }, [currentRiderId]);
 
-      // Join the group
-      const { error: joinError } = await supabase
-        .from('group_memberships')
-        .insert({
-          group_id: groupData.id,
-          rider_id: riderData.id,
-          role: 'member'
-        });
+  const isLeader = !!membership && (membership.role === 'leader' || membership.role === 'admin');
 
-      if (joinError) throw joinError;
+  // Leader sets the shared destination for everyone
+  const setDestination = useCallback(async (dest: { lat: number; lng: number; address: string } | null) => {
+    if (!resolvedGroupId) return;
+    const { error: updateError } = await supabase
+      .from('groups')
+      .update({
+        destination_lat: dest?.lat ?? null,
+        destination_lng: dest?.lng ?? null,
+        destination_address: dest?.address ?? null,
+      })
+      .eq('id', resolvedGroupId);
+    if (updateError) throw new Error(updateError.message);
+    setGroup(prev => prev ? { ...prev, destination: dest } : prev);
+  }, [resolvedGroupId]);
 
-      return { groupId: groupData.id };
-    } catch (err: any) {
-      console.error('Error joining group:', err);
-      throw err;
-    }
+  const addWaypoint = useCallback(async (wp: Omit<Waypoint, 'id'>) => {
+    if (!resolvedGroupId || !currentRiderId) return;
+    const { error: insertError } = await supabase.from('waypoints').insert({
+      group_id: resolvedGroupId,
+      name: wp.name,
+      lat: wp.lat,
+      lng: wp.lng,
+      type: wp.type,
+      order_index: group?.waypoints?.length ?? 0,
+      created_by: currentRiderId,
+    });
+    if (insertError) throw new Error(insertError.message);
+    silentRefetch();
+  }, [resolvedGroupId, currentRiderId, group?.waypoints?.length, silentRefetch]);
+
+  const removeWaypoint = useCallback(async (id: string) => {
+    const { error: deleteError } = await supabase.from('waypoints').delete().eq('id', id);
+    if (deleteError) throw new Error(deleteError.message);
+    setGroup(prev => prev ? { ...prev, waypoints: prev.waypoints?.filter(w => w.id !== id) } : prev);
   }, []);
 
-  // Create group
-  const createGroup = useCallback(async (name: string, isPublic: boolean = true) => {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
-
-      // Get rider profile
-      const { data: riderData, error: riderError } = await supabase
-        .from('riders')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
-
-      if (riderError || !riderData) throw new Error('Rider profile not found');
-
-      // Generate unique code
-      const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-
-      // Create group
-      const { data: groupData, error: groupError } = await supabase
-        .from('groups')
-        .insert({
-          name,
-          code,
-          owner_id: riderData.id,
-          is_public: isPublic,
-          status: 'waiting'
-        })
-        .select()
-        .single();
-
-      if (groupError) throw groupError;
-
-      // Add creator as leader
-      const { error: memberError } = await supabase
-        .from('group_memberships')
-        .insert({
-          group_id: groupData.id,
-          rider_id: riderData.id,
-          role: 'leader'
-        });
-
-      if (memberError) throw memberError;
-
-      return { groupId: groupData.id, code };
-    } catch (err: any) {
-      console.error('Error creating group:', err);
-      throw err;
-    }
-  }, []);
+  const joinGroup = useCallback((code: string) => apiJoinGroup(code), []);
+  const createGroup = useCallback((name: string, isPublic: boolean = false) => apiCreateGroup(name, undefined, isPublic), []);
 
   // Convert riders map to array for compatibility
   const ridersArray = Array.from(riders.values());
@@ -416,11 +386,16 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
     riders: ridersArray,
     currentRiderId,
     membership,
+    groupId: resolvedGroupId,
+    isLeader,
     loading,
     error,
     geolocation: geo,
     joinGroup,
     createGroup,
-    refetch: fetchGroupData
+    setDestination,
+    addWaypoint,
+    removeWaypoint,
+    refetch: () => fetchGroupData(true)
   };
 }
