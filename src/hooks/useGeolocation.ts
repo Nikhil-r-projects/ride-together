@@ -1,10 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 interface GeolocationState {
   latitude: number | null;
   longitude: number | null;
+  /** km/h */
   speed: number | null;
+  /** Best direction the rider is facing/travelling, degrees clockwise from north */
   heading: number | null;
+  /** Direction of travel from GPS (null until moving) */
+  courseHeading: number | null;
+  /** Phone compass direction (null if unavailable / not granted) */
+  compassHeading: number | null;
   accuracy: number | null;
   timestamp: number | null;
   error: string | null;
@@ -12,7 +18,9 @@ interface GeolocationState {
   permissionState: PermissionState | null;
 }
 
-// Get user-friendly error message from GeolocationPositionError
+// Below this speed the GPS course is noise, so the phone compass wins
+const MOVING_KMH = 6;
+
 function getErrorMessage(error: GeolocationPositionError): string {
   switch (error.code) {
     case error.PERMISSION_DENIED:
@@ -26,40 +34,61 @@ function getErrorMessage(error: GeolocationPositionError): string {
   }
 }
 
+const toRad = (d: number) => (d * Math.PI) / 180;
+const toDeg = (r: number) => (r * 180) / Math.PI;
+
+function distanceM(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+export function bearingDeg(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const y = Math.sin(toRad(lng2 - lng1)) * Math.cos(toRad(lat2));
+  const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lng2 - lng1));
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+/** Smallest signed difference b - a in degrees (-180..180) */
+function angleDiff(a: number, b: number) {
+  return ((b - a + 540) % 360) - 180;
+}
+
+type CompassEvent = DeviceOrientationEvent & { webkitCompassHeading?: number };
+
 export function useGeolocation(enableHighAccuracy = true) {
   const [state, setState] = useState<GeolocationState>({
     latitude: null,
     longitude: null,
     speed: null,
     heading: null,
+    courseHeading: null,
+    compassHeading: null,
     accuracy: null,
     timestamp: null,
     error: null,
     loading: true,
     permissionState: null,
   });
+  const [isTracking, setIsTracking] = useState(false);
+  const [compassNeedsPermission, setCompassNeedsPermission] = useState(false);
 
-  const [watchId, setWatchId] = useState<number | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const lastFixRef = useRef<{ lat: number; lng: number; t: number } | null>(null);
+  const courseRef = useRef<number | null>(null);
+  const compassRef = useRef<number | null>(null);
+  const speedRef = useRef<number>(0);
 
-  // Check permission status
-  useEffect(() => {
-    if ('permissions' in navigator) {
-      navigator.permissions.query({ name: 'geolocation' }).then((result) => {
-        setState(prev => ({ ...prev, permissionState: result.state }));
-        
-        // Listen for permission changes
-        result.addEventListener('change', () => {
-          setState(prev => ({ ...prev, permissionState: result.state }));
-          if (result.state === 'granted') {
-            startTracking();
-          }
-        });
-      }).catch(() => {
-        // Permissions API not available, will rely on geolocation API directly
-      });
-    }
+  /** Pick the best heading: GPS course while moving, compass when slow/stopped */
+  const combine = useCallback(() => {
+    if (speedRef.current >= MOVING_KMH && courseRef.current != null) return courseRef.current;
+    return compassRef.current ?? courseRef.current;
   }, []);
 
+  // ---------------------------------------------------------------- GPS
   const startTracking = useCallback(() => {
     if (!navigator.geolocation) {
       setState(prev => ({
@@ -70,21 +99,57 @@ export function useGeolocation(enableHighAccuracy = true) {
       return;
     }
 
+    if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
     setState(prev => ({ ...prev, loading: true, error: null }));
 
     const id = navigator.geolocation.watchPosition(
       (position) => {
-        setState({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          speed: position.coords.speed ? position.coords.speed * 3.6 : 0, // Convert m/s to km/h
-          heading: position.coords.heading || 0,
-          accuracy: position.coords.accuracy,
-          timestamp: position.timestamp,
+        const { latitude, longitude, accuracy } = position.coords;
+        const t = position.timestamp;
+        const last = lastFixRef.current;
+        const moved = last ? distanceM(last.lat, last.lng, latitude, longitude) : 0;
+        const dt = last ? (t - last.t) / 1000 : 0;
+
+        // Speed: trust the device if it reports one, else derive from movement
+        let kmh: number;
+        if (position.coords.speed != null && !Number.isNaN(position.coords.speed)) {
+          kmh = position.coords.speed * 3.6;
+        } else if (last && dt > 0.5 && moved > Math.max(3, (accuracy || 0) * 0.5)) {
+          kmh = (moved / dt) * 3.6;
+        } else {
+          kmh = dt > 10 ? 0 : speedRef.current * 0.8; // decay when stationary
+        }
+        if (kmh > 300) kmh = speedRef.current; // GPS jump
+        speedRef.current = kmh;
+
+        // Course: device-reported heading (only meaningful while moving),
+        // otherwise the bearing between fixes once we've moved far enough
+        const gpsHeading = position.coords.heading;
+        if (gpsHeading != null && !Number.isNaN(gpsHeading) && kmh >= 2) {
+          courseRef.current = gpsHeading;
+        } else if (last && moved >= Math.max(8, accuracy || 0)) {
+          courseRef.current = bearingDeg(last.lat, last.lng, latitude, longitude);
+        }
+
+        // Only move the reference point once we've travelled a bit, so the
+        // bearing between fixes isn't dominated by GPS jitter
+        if (!last || moved >= 8 || dt > 15) {
+          lastFixRef.current = { lat: latitude, lng: longitude, t };
+        }
+
+        setState(prev => ({
+          ...prev,
+          latitude,
+          longitude,
+          speed: Math.round(kmh * 10) / 10,
+          courseHeading: courseRef.current,
+          heading: combine(),
+          accuracy,
+          timestamp: t,
           error: null,
           loading: false,
           permissionState: 'granted',
-        });
+        }));
       },
       (error) => {
         setState(prev => ({
@@ -94,33 +159,122 @@ export function useGeolocation(enableHighAccuracy = true) {
           permissionState: error.code === error.PERMISSION_DENIED ? 'denied' : prev.permissionState,
         }));
       },
-      {
-        enableHighAccuracy,
-        timeout: 15000, // Increased timeout for slower devices
-        maximumAge: 5000, // Allow slightly cached positions
-      }
+      { enableHighAccuracy, timeout: 15000, maximumAge: 2000 }
     );
 
-    setWatchId(id);
-  }, [enableHighAccuracy]);
+    watchIdRef.current = id;
+    setIsTracking(true);
+  }, [enableHighAccuracy, combine]);
 
   const stopTracking = useCallback(() => {
-    if (watchId !== null) {
-      navigator.geolocation.clearWatch(watchId);
-      setWatchId(null);
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+      setIsTracking(false);
     }
-  }, [watchId]);
+  }, []);
 
   useEffect(() => {
     startTracking();
     return () => stopTracking();
-  }, []);
+  }, [startTracking, stopTracking]);
 
-  return { 
-    ...state, 
-    startTracking, 
-    stopTracking, 
-    isTracking: watchId !== null,
-    retry: startTracking 
+  // Follow permission changes (e.g. user grants in browser settings)
+  useEffect(() => {
+    let status: PermissionStatus | null = null;
+    const onChange = () => {
+      if (!status) return;
+      setState(prev => ({ ...prev, permissionState: status!.state }));
+      if (status.state === 'granted') startTracking();
+    };
+    if ('permissions' in navigator) {
+      navigator.permissions.query({ name: 'geolocation' }).then((result) => {
+        status = result;
+        setState(prev => ({ ...prev, permissionState: result.state }));
+        result.addEventListener('change', onChange);
+      }).catch(() => { /* Permissions API not available */ });
+    }
+    return () => status?.removeEventListener('change', onChange);
+  }, [startTracking]);
+
+  // ---------------------------------------------------------------- Compass
+  const compassListening = useRef(false);
+
+  const attachCompass = useCallback(() => {
+    if (compassListening.current || typeof window === 'undefined') return;
+    compassListening.current = true;
+
+    let lastEmit = 0;
+    const handler = (e: Event) => {
+      const ev = e as CompassEvent;
+      let raw: number | null = null;
+      if (typeof ev.webkitCompassHeading === 'number') {
+        raw = ev.webkitCompassHeading; // iOS: already clockwise from north
+      } else if (ev.absolute && ev.alpha != null) {
+        raw = 360 - ev.alpha; // Android absolute: alpha is counter-clockwise
+      }
+      if (raw == null || Number.isNaN(raw)) return;
+
+      // Correct for landscape screen rotation
+      const screenAngle = (window.screen?.orientation?.angle ?? 0) as number;
+      raw = (raw + screenAngle + 360) % 360;
+
+      // Low-pass filter (handles the 359° → 0° wrap)
+      const prev = compassRef.current;
+      const smoothed = prev == null ? raw : (prev + angleDiff(prev, raw) * 0.25 + 360) % 360;
+      compassRef.current = smoothed;
+
+      const now = performance.now();
+      if (now - lastEmit < 150) return; // ~6 updates/sec is plenty
+      lastEmit = now;
+      setState(p => {
+        const h = combine();
+        if (p.compassHeading != null && Math.abs(angleDiff(p.compassHeading, smoothed)) < 1.5 && p.heading === h) return p;
+        return { ...p, compassHeading: Math.round(smoothed), heading: h == null ? null : Math.round(h) };
+      });
+    };
+
+    // Chrome/Android fires an absolute (north-referenced) variant
+    if ('ondeviceorientationabsolute' in window) {
+      window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
+    } else {
+      window.addEventListener('deviceorientation', handler as EventListener, true);
+    }
+  }, [combine]);
+
+  useEffect(() => {
+    const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+    if (DOE && typeof DOE.requestPermission === 'function') {
+      // iOS 13+: must be requested from a user tap
+      setCompassNeedsPermission(true);
+    } else if (DOE) {
+      attachCompass();
+    }
+  }, [attachCompass]);
+
+  /** Call from a tap handler (needed on iPhone) */
+  const requestCompass = useCallback(async () => {
+    const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+    try {
+      if (DOE?.requestPermission) {
+        const res = await DOE.requestPermission();
+        if (res !== 'granted') return false;
+      }
+      setCompassNeedsPermission(false);
+      attachCompass();
+      return true;
+    } catch {
+      return false;
+    }
+  }, [attachCompass]);
+
+  return {
+    ...state,
+    startTracking,
+    stopTracking,
+    isTracking,
+    retry: startTracking,
+    compassNeedsPermission,
+    requestCompass,
   };
 }

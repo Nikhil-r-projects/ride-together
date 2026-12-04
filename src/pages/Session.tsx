@@ -16,7 +16,9 @@ import { GroupChat } from "@/components/GroupChat";
 import { RideRecorder } from "@/components/RideRecorder";
 import { WaypointManager } from "@/components/WaypointManager";
 import { RideHistory } from "@/components/RideHistory";
-import { TurnByTurnCompact } from "@/components/TurnByTurn";
+import { TurnByTurn, TurnByTurnCompact } from "@/components/TurnByTurn";
+import type { PickedPlace } from "@/components/LiveMap";
+import { useVoiceGuidance } from "@/hooks/useVoiceGuidance";
 import { LocationPermissionPrompt } from "@/components/LocationPermissionPrompt";
 import { useToast } from "@/hooks/use-toast";
 import { useRouting, formatDistance, formatDuration } from "@/hooks/useRouting";
@@ -24,7 +26,7 @@ import { useWeather } from "@/hooks/useWeather";
 import { useGroupMessages, type ChatMessage } from "@/hooks/useGroupMessages";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
-import { ChevronUp, ChevronDown, Users, Mic, MessageCircle, History, Route, Loader2, AlertTriangle } from "lucide-react";
+import { ChevronUp, ChevronDown, Users, Mic, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2 } from "lucide-react";
 import type { Group, NavigationPoint, Waypoint } from "@/types";
 
 // Create mock data dynamically based on user's actual location
@@ -102,32 +104,89 @@ function SessionContent() {
 
   // ---- Routing (OSRM, free) -------------------------------------------------
   const { route, calculateRoute, clearRoute } = useRouting();
-  const lastRouteFrom = useRef<{ lat: number; lng: number } | null>(null);
+  const [navActive, setNavActive] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
+  const [selectedPlace, setSelectedPlace] = useState<PickedPlace | null>(null);
+  const lastRouteAt = useRef(0);
+  const offRouteCount = useRef(0);
+  const visitedStops = useRef(new Set<string>());
+  const arrivedFor = useRef<string | null>(null);
+
   const routeKey = destination
     ? `${destination.lat},${destination.lng}|${waypoints.map(w => `${w.lat},${w.lng}`).join(';')}`
     : '';
 
+  // stops still ahead of us (skip ones we've already passed so rerouting doesn't send us back)
+  const pendingStops = () => waypoints.filter(w => !visitedStops.current.has(w.id));
+
+  // New destination (set by you or the leader) → start guidance
   useEffect(() => {
-    if (!destination) { clearRoute(); lastRouteFrom.current = null; return; }
-    if (!userPos) return;
-    // Recalculate when the target changes or the rider strays > 1 km from where we last routed
-    const moved = lastRouteFrom.current ? haversine(lastRouteFrom.current, userPos) : Infinity;
-    if (moved < 1000 && route) return;
-    lastRouteFrom.current = userPos;
-    calculateRoute(userPos, destination, waypoints);
+    visitedStops.current.clear();
+    setNavActive(!!destination);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeKey, userPos?.lat, userPos?.lng]);
+  }, [destination?.lat, destination?.lng]);
 
-  useEffect(() => { lastRouteFrom.current = null; }, [routeKey]);
+  // Route whenever the target/stops change, or once we first get a GPS fix
+  useEffect(() => {
+    if (!destination) { clearRoute(); return; }
+    if (!userPos) return;
+    lastRouteAt.current = Date.now();
+    offRouteCount.current = 0;
+    calculateRoute(userPos, destination, pendingStops());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey, userPos != null]);
 
-  const progress = route && userPos ? routeProgress(route, userPos) : null;
-  const turnInstruction = progress ? {
-    id: String(progress.stepIndex),
-    type: maneuverToTurnType(progress.step.maneuver.type, progress.step.maneuver.modifier),
-    instruction: progress.step.instruction,
-    distance: formatDistance(progress.distanceToTurn),
-    isNext: true,
-  } : null;
+  const progress = useMemo(
+    () => (route && userPos ? routeProgress(route, userPos) : null),
+    [route, userPos?.lat, userPos?.lng] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const voice = useVoiceGuidance(navActive ? progress : null, route ? `${route.distance}-${route.duration}` : null);
+
+  // Off-route → reroute (like Google): two bad fixes in a row, at most every 10 s
+  useEffect(() => {
+    if (!userPos || !destination) return;
+    // mark stops we've reached
+    for (const w of waypoints) {
+      if (haversine(userPos, w) < 60) visitedStops.current.add(w.id);
+    }
+    // arrival
+    if (haversine(userPos, destination) < 40 && arrivedFor.current !== routeKey) {
+      arrivedFor.current = routeKey;
+      toast({ title: "🏁 You've arrived", description: destination.address });
+      return;
+    }
+    if (!progress || !route) return;
+    const tolerance = Math.max(50, (geolocation.accuracy ?? 20) * 1.5);
+    offRouteCount.current = progress.offRoute > tolerance ? offRouteCount.current + 1 : 0;
+    if (offRouteCount.current >= 2 && Date.now() - lastRouteAt.current > 10000) {
+      offRouteCount.current = 0;
+      lastRouteAt.current = Date.now();
+      if (navActive) voice.speak("Rerouting");
+      calculateRoute(userPos, destination, pendingStops());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userPos?.lat, userPos?.lng]);
+
+  const toTurn = (st: { maneuver: { type: string; modifier?: string }; instruction: string }, id: string, dist: number) => ({
+    id,
+    type: maneuverToTurnType(st.maneuver.type, st.maneuver.modifier),
+    instruction: st.instruction,
+    distance: formatDistance(dist),
+    isNext: false,
+  });
+  const turnInstruction = progress ? { ...toTurn(progress.step, String(progress.stepIndex), progress.distanceToTurn), isNext: true } : null;
+  const upcomingTurns = route && progress
+    ? route.steps.slice(progress.stepIndex + 1).map((st, i) => toTurn(st, String(progress.stepIndex + 1 + i), st.distance))
+    : [];
+  const navigating = navActive && !!route && !!destination;
+
+  const endNavigation = () => {
+    setNavActive(false);
+    setShowSteps(false);
+    if (localDestination) setLocalDestination(null);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  };
 
   // ---- Riders (demo riders follow you; live riders get distance/ETA) ------
   const baseRiders = riders.length > 0 ? riders : mockGroup.riders.map((rider, index) => {
@@ -258,6 +317,34 @@ function SessionContent() {
     catch (err) { toast({ title: "Couldn't remove waypoint", description: (err as Error).message, variant: "destructive" }); }
   };
 
+  const placeAsPoint = (p: PickedPlace) => ({ lat: p.lat, lng: p.lng, address: p.name && p.name !== "Dropped pin" ? p.name : `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` });
+
+  const handlePlaceDirections = (p: PickedPlace) => {
+    setSelectedPlace(null);
+    setFollowMode(true);
+    applyDestination(placeAsPoint(p));
+  };
+
+  const handlePlaceAddStop = (p: PickedPlace) => {
+    setSelectedPlace(null);
+    handleAddWaypoint({ name: placeAsPoint(p).address, lat: p.lat, lng: p.lng, type: "custom" });
+  };
+
+  const handlePlaceShare = async (p: PickedPlace) => {
+    const name = placeAsPoint(p).address;
+    if (isLive) {
+      try { await send(`📍 ${name}: ${mapsLink(p)}`, 'location', p); toast({ title: "Shared with the group" }); }
+      catch (err) { toast({ title: "Couldn't share", description: (err as Error).message, variant: "destructive" }); }
+    } else {
+      await navigator.clipboard?.writeText(`${name} ${mapsLink(p)}`);
+      toast({ title: "Link copied" });
+    }
+  };
+
+  const enableCompass = () => {
+    if (geolocation.compassNeedsPermission) geolocation.requestCompass();
+  };
+
   const openChat = () => { setShowChat(true); markRead(); };
   const goHome = () => navigate("/");
 
@@ -299,12 +386,17 @@ function SessionContent() {
           currentUserId={currentUserId} 
           followMode={followMode} 
           onToggleFollow={() => setFollowMode(!followMode)} 
-          heading={geolocation.heading || 0} 
+          heading={geolocation.heading} 
           destination={destination} 
           waypoints={waypoints} 
           routeGeometry={route?.geometry ?? null}
           className="absolute inset-0"
           isLoadingLocation={geolocation.loading}
+          navigating={navigating}
+          accuracy={geolocation.accuracy}
+          onPickPlace={setSelectedPlace}
+          selectedPlace={selectedPlace}
+          onUserGesture={enableCompass}
         />
 
         {/* Location error overlay */}
@@ -341,11 +433,21 @@ function SessionContent() {
         {/* Top overlays - responsive */}
         <div className="absolute top-3 left-2 right-2 sm:left-3 sm:right-3 flex gap-1.5 sm:gap-2 z-10">
           <SpeedDisplay speed={currentSpeed} speedLimit={activeGroup.speedLimit} className="flex-shrink-0 w-[80px] sm:w-[100px] sm:max-w-[120px]" />
-          {turnInstruction ? (
-            <TurnByTurnCompact currentInstruction={turnInstruction} distanceToTurn={turnInstruction.distance} className="flex-1 min-w-0" />
+          {navigating && turnInstruction ? (
+            <div className="flex-1 min-w-0">
+              <button onClick={() => setShowSteps(v => !v)} className="w-full text-left active:scale-[0.98] transition-transform" aria-label="Show all directions">
+                <TurnByTurnCompact currentInstruction={turnInstruction} distanceToTurn={turnInstruction.distance} />
+              </button>
+              {progress?.nextStep && progress.nextStep.maneuver.type !== "arrive" && progress.distanceToTurn < 1000 && (
+                <div className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-background/90 px-2.5 py-1 text-xs shadow">
+                  <span className="text-muted-foreground">Then</span>
+                  <span className="font-medium truncate max-w-[180px]">{progress.nextStep.instruction}</span>
+                </div>
+              )}
+            </div>
           ) : (
-            <button onClick={() => setShowNavSearch(true)} className="glass-card flex-1 min-w-0 px-4 py-3 text-left text-sm text-muted-foreground active:scale-[0.98] transition-transform">
-              {destination ? "Calculating route…" : "Tap to set a destination"}
+            <button onClick={() => (destination && route ? setNavActive(true) : setShowNavSearch(true))} className="glass-card flex-1 min-w-0 px-4 py-3 text-left text-sm text-muted-foreground active:scale-[0.98] transition-transform">
+              {destination ? (route ? <span className="flex items-center gap-2 text-primary font-medium"><Navigation className="w-4 h-4" /> Start navigation</span> : "Calculating route…") : "🔍 Search here or long-press the map"}
             </button>
           )}
           {weather && <WeatherWidget weather={weather} className="hidden md:flex flex-shrink-0" />}
@@ -371,12 +473,67 @@ function SessionContent() {
           <button onClick={() => setShowVoiceChat(!showVoiceChat)} className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation ${showVoiceChat ? 'bg-primary text-primary-foreground' : 'bg-secondary/90 backdrop-blur'}`}>
             <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
-          <button onClick={() => setShowWaypoints(true)} className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
+          <button onClick={() => setShowWaypoints(true)} aria-label="Stops" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
             <Route className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
+          {navigating && voice.supported && (
+            <button onClick={voice.toggle} aria-label={voice.enabled ? "Mute voice guidance" : "Unmute voice guidance"} className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
+              {voice.enabled ? <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" /> : <VolumeX className="w-4 h-4 sm:w-5 sm:h-5 text-muted-foreground" />}
+            </button>
+          )}
           <AlertButton type="wait" onAlert={() => sendAlert('wait_for_me')} size="sm" />
           <AlertButton type="sos" onAlert={() => sendAlert('sos')} size="sm" />
         </div>
+
+        {/* All directions (tap the turn card) */}
+        {showSteps && navigating && turnInstruction && (
+          <div className="absolute inset-x-2 top-24 sm:inset-x-auto sm:right-3 sm:w-96 z-30 animate-fade-in">
+            <div className="glass-card p-3 space-y-3 max-h-[55vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold">{etaText} · {distanceKm.toFixed(1)} km</p>
+                  <p className="text-xs text-muted-foreground">to {destination?.address}</p>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={endNavigation} className="rounded-full bg-destructive text-destructive-foreground px-3 py-1.5 text-xs font-semibold">End</button>
+                  <button onClick={() => setShowSteps(false)} aria-label="Close directions"><X className="w-5 h-5" /></button>
+                </div>
+              </div>
+              <TurnByTurn instructions={upcomingTurns} currentInstruction={turnInstruction} distanceToTurn={turnInstruction.distance} />
+            </div>
+          </div>
+        )}
+
+        {/* Place card: tap a place or long-press the map */}
+        {selectedPlace && (
+          <div className="absolute inset-x-2 bottom-3 sm:left-auto sm:right-3 sm:w-96 z-30 animate-slide-up">
+            <div className="glass-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-display font-semibold truncate">{selectedPlace.name || "Dropped pin"}</p>
+                  <p className="text-xs text-muted-foreground capitalize">
+                    {[selectedPlace.kind, userPos ? formatDistance(haversine(userPos, selectedPlace)) + " away" : null, `${selectedPlace.lat.toFixed(5)}, ${selectedPlace.lng.toFixed(5)}`].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                <button onClick={() => setSelectedPlace(null)} aria-label="Close place"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="glow" size="sm" className="flex-1" onClick={() => handlePlaceDirections(selectedPlace)}>
+                  <Navigation className="w-4 h-4" /> Directions
+                </Button>
+                <Button variant="secondary" size="sm" className="flex-1" onClick={() => handlePlaceAddStop(selectedPlace)}>
+                  <Plus className="w-4 h-4" /> Add stop
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => handlePlaceShare(selectedPlace)} aria-label="Share place">
+                  <Share2 className="w-4 h-4" />
+                </Button>
+              </div>
+              {isLive && !isLeader && (
+                <p className="text-[11px] text-muted-foreground">Directions here guide only you — the leader sets the group destination.</p>
+              )}
+            </div>
+          </div>
+        )}
 
         {showVoiceChat && <VoiceChat riders={activeRiders} currentUserId={currentUserId} className="absolute bottom-40 sm:bottom-32 left-2 right-14 sm:left-3 sm:right-16 z-10" />}
       </div>

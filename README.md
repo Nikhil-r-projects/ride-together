@@ -32,6 +32,8 @@
 
 ## ✨ Key Features
 
+- 🧭 **Google-Maps-style navigation:** rotate (two fingers) and tilt the map, 3D buildings, heading-up compass mode, a blue dot with a direction beam, real road-name turn-by-turn, "Then…" hints, voice guidance, automatic rerouting when you go off route, and arrival alerts.
+- 🗺️ **Map details:** vector map with shops, landmarks and building outlines (OpenFreeMap); Default / Light / Satellite / Terrain layers. Tap any place or long-press anywhere for Directions, Add stop and Share.
 - 🗺️ **Live Group Map & Tracking:** See exactly where everyone in your group is in real-time on an interactive Leaflet map.
 - 🗣️ **Built-in Voice & Text Chat:** Communicate seamlessly with your convoy without switching between messaging apps.
 - 🧭 **Turn-by-turn Navigation:** Integrated routing with waypoint management and navigation search.
@@ -48,7 +50,7 @@ This project is built using modern web development standards for maximum perform
 
 - **Frontend Framework:** React 18 + Vite (TypeScript)
 - **Styling:** Tailwind CSS + shadcn/ui for a premium, accessible user interface
-- **Mapping & Routing:** Leaflet, React-Leaflet, integrating MapMyIndia, Mapbox, and OSRM/Nominatim
+- **Mapping & Routing:** MapLibre GL + OpenFreeMap vector tiles (free, no key), Esri imagery, OpenTopoMap, OSRM routing, Nominatim search, Open-Meteo weather
 - **Backend & Realtime:** Supabase (PostgreSQL, Authentication, Real-time WebSockets for live group tracking)
 - **State Management:** Zustand & React Query
 

@@ -65,7 +65,7 @@ export function useRouting() {
         geometry: osrmRoute.geometry.coordinates.map((coord: [number, number]) => [coord[1], coord[0]]),
         steps: osrmRoute.legs.flatMap((leg: any) => 
           leg.steps.map((step: any) => ({
-            instruction: step.maneuver.instruction || formatManeuver(step.maneuver.type, step.maneuver.modifier),
+            instruction: buildInstruction(step),
             distance: step.distance,
             duration: step.duration,
             maneuver: {
@@ -100,6 +100,57 @@ export function useRouting() {
     calculateRoute,
     clearRoute
   };
+}
+
+// OSRM gives no text, only manoeuvre type/modifier + road name — build a Google-style sentence
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildInstruction(step: any): string {
+  const { type, modifier, exit } = step.maneuver;
+  const road: string = step.name || step.ref || '';
+  const onto = road ? ` onto ${road}` : '';
+  const dir = modifier ? modifier.replace('uturn', 'U-turn') : '';
+  switch (type) {
+    case 'depart':
+      return road ? `Head ${bearingWord(step.maneuver.bearing_after)} on ${road}` : `Head ${bearingWord(step.maneuver.bearing_after)}`;
+    case 'arrive':
+      return 'You have arrived at your destination';
+    case 'turn':
+    case 'end of road':
+      if (modifier === 'uturn') return `Make a U-turn${onto}`;
+      if (modifier === 'straight') return `Continue straight${onto}`;
+      return `Turn ${dir}${onto}`;
+    case 'new name':
+    case 'continue':
+      return modifier && modifier !== 'straight' ? `Keep ${dir}${onto}` : `Continue${onto}`;
+    case 'fork':
+      return `Keep ${dir || 'straight'} at the fork${onto}`;
+    case 'merge':
+      return `Merge${dir ? ' ' + dir : ''}${onto}`;
+    case 'on ramp':
+      return `Take the ramp${dir ? ' on the ' + dir : ''}${onto}`;
+    case 'off ramp':
+      return `Take the exit${dir ? ' on the ' + dir : ''}${onto}`;
+    case 'roundabout':
+    case 'rotary':
+    case 'roundabout turn':
+      return exit ? `At the roundabout, take the ${ordinal(exit)} exit${onto}` : `Enter the roundabout${onto}`;
+    case 'exit roundabout':
+    case 'exit rotary':
+      return `Exit the roundabout${onto}`;
+    default:
+      return formatManeuver(type, modifier) + onto;
+  }
+}
+
+function ordinal(n: number) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function bearingWord(b?: number) {
+  if (b == null) return 'out';
+  return ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(b / 45) % 8];
 }
 
 function formatManeuver(type: string, modifier?: string): string {

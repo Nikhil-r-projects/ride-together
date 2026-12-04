@@ -19,6 +19,10 @@ interface GroupContextValue {
     error: string | null;
     loading: boolean;
     permissionState: PermissionState | null;
+    courseHeading: number | null;
+    compassHeading: number | null;
+    compassNeedsPermission: boolean;
+    requestCompass: () => Promise<boolean>;
     retry: () => void;
   };
   joinGroup: (code: string) => Promise<{ groupId: string }>;

@@ -1,165 +1,135 @@
-import { useEffect, useRef, useState, useCallback } from "react";
-import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from "react-leaflet";
-import L from "leaflet";
+import { useCallback, useEffect, useRef, useState } from "react";
+import maplibregl, { type StyleSpecification, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { cn } from "@/lib/utils";
-import { MapControls } from "@/components/MapControls";
-import { CompassWidget } from "@/components/CompassWidget";
+import { Layers, Users, Plus, Minus, LocateFixed, Locate, Navigation2, Box, Route as RouteIcon, X, Crosshair } from "lucide-react";
 import type { Rider, Waypoint } from "@/types";
+
+export interface PickedPlace {
+  lat: number;
+  lng: number;
+  name?: string;
+  kind?: string;
+}
 
 interface LiveMapProps {
   riders: Rider[];
   currentUserId: string;
   followMode: boolean;
   onToggleFollow: () => void;
-  heading?: number;
+  /** Direction the current rider is facing (degrees from north) */
+  heading?: number | null;
   destination?: { lat: number; lng: number; address: string } | null;
   waypoints?: Waypoint[];
   className?: string;
   isLoadingLocation?: boolean;
-  /** Road-following route from the routing service ([lat, lng] pairs). Falls back to straight lines. */
+  /** Road-following route ([lat, lng] pairs). Falls back to dashed straight lines. */
   routeGeometry?: [number, number][] | null;
+  /** True while turn-by-turn is active: heading-up, tilted, zoomed-in camera like Google Maps */
+  navigating?: boolean;
+  /** GPS accuracy in metres for the blue halo */
+  accuracy?: number | null;
+  /** Long-press / right-click on the map, or tap on a named place */
+  onPickPlace?: (place: PickedPlace) => void;
+  selectedPlace?: PickedPlace | null;
+  /** Called on the first locate/compass tap (lets iPhone ask for compass permission) */
+  onUserGesture?: () => void;
 }
 
-type MapType = 'standard' | 'satellite' | 'terrain';
+type MapType = "standard" | "light" | "satellite" | "terrain";
+type Orientation = "north" | "heading";
 
-const tileLayerConfigs: Record<MapType, { url: string; attribution: string }> = {
-  standard: {
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  },
+// ---------------------------------------------------------------------------
+// Free map styles (no API keys)
+// ---------------------------------------------------------------------------
+function rasterStyle(sources: { id: string; tiles: string[]; maxzoom?: number; attribution: string }[]): StyleSpecification {
+  return {
+    version: 8,
+    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sources: Object.fromEntries(
+      sources.map(s => [s.id, { type: "raster", tiles: s.tiles, tileSize: 256, maxzoom: s.maxzoom ?? 19, attribution: s.attribution }])
+    ),
+    layers: sources.map(s => ({ id: s.id, type: "raster", source: s.id })),
+  } as StyleSpecification;
+}
+
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services";
+const MAP_STYLES: Record<MapType, { label: string; style: string | StyleSpecification; vector: boolean }> = {
+  standard: { label: "Default", style: "https://tiles.openfreemap.org/styles/liberty", vector: true },
+  light: { label: "Light", style: "https://tiles.openfreemap.org/styles/positron", vector: true },
   satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: '&copy; Esri'
+    label: "Satellite",
+    vector: false,
+    style: rasterStyle([
+      { id: "imagery", tiles: [`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`], attribution: "Imagery © Esri, Maxar, Earthstar Geographics" },
+      { id: "roads", tiles: [`${ESRI}/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}`], attribution: "© Esri" },
+      { id: "labels", tiles: [`${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`], attribution: "© Esri" },
+    ]),
   },
   terrain: {
-    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenTopoMap'
-  }
+    label: "Terrain",
+    vector: false,
+    style: rasterStyle([
+      {
+        id: "topo",
+        tiles: ["a", "b", "c"].map(s => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`),
+        maxzoom: 17,
+        attribution: "© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)",
+      },
+    ]),
+  },
 };
 
-// Create custom icons
-function createRiderIcon(rider: Rider, isCurrentUser: boolean): L.DivIcon {
-  const { speed, heading } = rider.location;
-  const { isOnline } = rider.stats;
+const INDIA_CENTER: [number, number] = [78.9629, 20.5937];
+const NAV_PITCH = 55;
+const TILT_PITCH = 50;
 
-  const pulseRings = isCurrentUser ? `
-    <div style="position: absolute; width: 56px; height: 56px; left: -8px; top: -8px; border-radius: 50%; background: rgba(245, 158, 11, 0.2); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-    <div style="position: absolute; width: 48px; height: 48px; left: -4px; top: -4px; border-radius: 50%; background: rgba(245, 158, 11, 0.3);"></div>
-  ` : '';
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-  const markerStyle = isCurrentUser 
-    ? 'background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #1a1a2e; box-shadow: 0 0 20px rgba(245, 158, 11, 0.4);' 
-    : isOnline 
-      ? 'background: #1e1e2e; border: 2px solid #f59e0b; color: #fafaf9;'
-      : 'background: #262630; border: 2px solid #4a4a5a; color: #6b6b7b;';
+const hasLocation = (r: Rider) => r.location.lat !== 0 || r.location.lng !== 0;
 
-  const onlineIndicatorStyle = isOnline 
-    ? 'background: #22c55e; box-shadow: 0 0 10px rgba(34, 197, 94, 0.5);' 
-    : 'background: #6b7280;';
-
-  const iconHtml = `
-    <div style="position: relative; width: 40px; height: 60px;">
-      ${pulseRings}
-      <div style="position: absolute; top: -20px; left: 50%; transform: translateX(-50%) rotate(${heading}deg); transform-origin: center bottom;">
-        <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #f59e0b;"></div>
-      </div>
-      <div style="width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 14px; position: relative; ${markerStyle}">
-        ${rider.name.charAt(0)}
-        <div style="position: absolute; bottom: -2px; right: -2px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #1e1e2e; ${onlineIndicatorStyle}"></div>
-      </div>
-      <div style="position: absolute; top: 44px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 2px 8px; background: rgba(30, 30, 46, 0.95); font-size: 11px; border-radius: 6px; font-weight: 500; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); color: #fafaf9;">
-        ${Math.round(speed)} km/h
-      </div>
-    </div>
-  `;
-
-  return L.divIcon({
-    className: 'custom-rider-marker',
-    html: iconHtml,
-    iconSize: [40, 70],
-    iconAnchor: [20, 35]
-  });
+function circlePolygon(lat: number, lng: number, radiusM: number, points = 48): GeoJSON.Feature<GeoJSON.Polygon> {
+  const coords: [number, number][] = [];
+  const dLat = radiusM / 110540;
+  const dLng = radiusM / (111320 * Math.cos((lat * Math.PI) / 180));
+  for (let i = 0; i <= points; i++) {
+    const a = (i / points) * 2 * Math.PI;
+    coords.push([lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)]);
+  }
+  return { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [coords] } };
 }
 
-function createDestinationIcon(address: string): L.DivIcon {
-  return L.divIcon({
-    className: 'destination-marker',
-    html: `
-      <div style="position: relative;">
-        <div style="width: 40px; height: 40px; background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(245, 158, 11, 0.4);">
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="3 11 22 2 13 21 11 13 3 11"/>
-          </svg>
-        </div>
-        <div style="position: absolute; top: 44px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 8px; background: rgba(30, 30, 46, 0.95); font-size: 11px; border-radius: 6px; font-weight: 500; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); color: #fafaf9;">
-          ${address}
-        </div>
-      </div>
-    `,
-    iconSize: [40, 70],
-    iconAnchor: [20, 20]
-  });
+function lineFeature(points: [number, number][]): GeoJSON.Feature<GeoJSON.LineString> {
+  return { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: points.map(([lat, lng]) => [lng, lat]) } };
 }
 
-function createWaypointIcon(index: number, type: string): L.DivIcon {
-  const colors: Record<string, string> = {
-    fuel: '#3b82f6',
-    rest: '#22c55e',
-    scenic: '#a855f7',
-    custom: '#6b7280'
-  };
-  const color = colors[type] || colors.custom;
+const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
-  return L.divIcon({
-    className: 'waypoint-marker',
-    html: `
-      <div style="width: 32px; height: 32px; background: ${color}; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); border: 2px solid white; color: white; font-size: 12px; font-weight: bold;">
-        ${index + 1}
-      </div>
-    `,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16]
-  });
+function riderElement(): HTMLDivElement {
+  const el = document.createElement("div");
+  el.className = "rt-rider";
+  el.innerHTML = `<div class="rt-beam"></div><div class="rt-arrow"></div><div class="rt-dot"></div><div class="rt-label"></div>`;
+  return el;
 }
 
-// Component to capture map instance and handle controls
-function MapController({ 
-  followMode, 
-  currentUserLocation, 
-  onUserInteraction,
-  onMapReady,
-  onZoomChange
-}: { 
-  followMode: boolean; 
-  currentUserLocation: { lat: number; lng: number } | null;
-  onUserInteraction: () => void;
-  onMapReady: (map: L.Map) => void;
-  onZoomChange: (zoom: number) => void;
-}) {
-  const map = useMap();
-  
-  useEffect(() => {
-    onMapReady(map);
-  }, [map, onMapReady]);
-
-  useMapEvents({
-    dragstart: onUserInteraction,
-    zoomstart: onUserInteraction,
-    zoomend: () => onZoomChange(map.getZoom())
-  });
-
-  useEffect(() => {
-    if (followMode && currentUserLocation) {
-      map.setView([currentUserLocation.lat, currentUserLocation.lng], map.getZoom(), {
-        animate: true,
-        duration: 0.5
-      });
-    }
-  }, [followMode, currentUserLocation, map]);
-
-  return null;
+function pinElement(color: string, inner = ""): HTMLDivElement {
+  const el = document.createElement("div");
+  el.className = "rt-pin";
+  el.innerHTML = `
+    <svg width="34" height="44" viewBox="0 0 34 44" aria-hidden="true">
+      <path d="M17 43s14-15.4 14-26A14 14 0 0 0 3 17c0 10.6 14 26 14 26z" fill="${color}" stroke="white" stroke-width="2"/>
+      <circle cx="17" cy="17" r="5.5" fill="white"/>
+    </svg>${inner}`;
+  return el;
 }
 
+const WAYPOINT_COLORS: Record<string, string> = { fuel: "#2563eb", rest: "#16a34a", scenic: "#9333ea", custom: "#475569" };
+
+// ---------------------------------------------------------------------------
 export function LiveMap({
   riders,
   currentUserId,
@@ -170,202 +140,477 @@ export function LiveMap({
   waypoints = [],
   className,
   isLoadingLocation = false,
-  routeGeometry = null
+  routeGeometry = null,
+  navigating = false,
+  accuracy = null,
+  onPickPlace,
+  selectedPlace = null,
+  onUserGesture,
 }: LiveMapProps) {
-  const [mapType, setMapType] = useState<MapType>('standard');
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const riderMarkers = useRef(new Map<string, maplibregl.Marker>());
+  const staticMarkers = useRef<maplibregl.Marker[]>([]);
+  const placeMarker = useRef<maplibregl.Marker | null>(null);
+  const centeredOnce = useRef(false);
+
+  const [mapType, setMapType] = useState<MapType>("standard");
+  const [orientation, setOrientation] = useState<Orientation>("north");
+  const [is3D, setIs3D] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
-  const [zoom, setZoom] = useState(14);
-  const mapRef = useRef<L.Map | null>(null);
+  const [showLayers, setShowLayers] = useState(false);
+  const [bearing, setBearing] = useState(0);
+  const [styleVersion, setStyleVersion] = useState(0); // bumps on every style (re)load
+
+  // keep latest callbacks/values for map event handlers
+  const live = useRef({ followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation });
+  live.current = { followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation };
 
   const currentUser = riders.find(r => r.id === currentUserId);
-  const currentUserLocation = currentUser && currentUser.location.lat !== 0 && currentUser.location.lng !== 0 
-    ? { lat: currentUser.location.lat, lng: currentUser.location.lng } 
+  const userLoc = currentUser && hasLocation(currentUser)
+    ? { lat: currentUser.location.lat, lng: currentUser.location.lng }
     : null;
-  
-  // Only use fallback when we truly have no location - center on first rider with valid coords or null island
-  const defaultCenter: [number, number] = currentUserLocation 
-    ? [currentUserLocation.lat, currentUserLocation.lng] 
-    : [20.5937, 78.9629]; // Center of India as a more neutral default
 
-  const handleZoomIn = useCallback(() => {
-    if (mapRef.current) {
-      mapRef.current.zoomIn();
-    }
+  // ------------------------------------------------------------- create map
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: MAP_STYLES.standard.style,
+      center: INDIA_CENTER,
+      zoom: 4,
+      attributionControl: { compact: true },
+      maxPitch: 70,
+      dragRotate: true,
+      pitchWithRotate: true,
+    });
+    mapRef.current = map;
+    map.touchZoomRotate.enableRotation();
+    map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 90 }), "bottom-left");
+
+    map.on("style.load", () => setStyleVersion(v => v + 1));
+    map.on("rotate", () => setBearing(map.getBearing()));
+
+    // A user gesture (not our own camera moves) stops following, like Google Maps
+    map.on("dragstart", (e) => {
+      if (e.originalEvent && live.current.followMode) live.current.onToggleFollow();
+    });
+    map.on("rotatestart", (e) => {
+      if (e.originalEvent && live.current.orientation === "heading") setOrientation("north");
+    });
+
+    // ---- long-press (touch) / right-click (mouse) drops a pin
+    let pressTimer: ReturnType<typeof setTimeout> | null = null;
+    let pressStart: maplibregl.Point | null = null;
+    const cancelPress = () => { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; pressStart = null; };
+    map.on("touchstart", (e) => {
+      cancelPress();
+      if (e.points.length !== 1) return;
+      pressStart = e.point;
+      const ll = e.lngLat;
+      pressTimer = setTimeout(() => {
+        try { navigator.vibrate?.(30); } catch { /* unsupported */ }
+        live.current.onPickPlace?.({ lat: ll.lat, lng: ll.lng, name: "Dropped pin" });
+        pressTimer = null;
+      }, 550);
+    });
+    map.on("touchmove", (e) => { if (pressStart && e.point.dist(pressStart) > 10) cancelPress(); });
+    map.on("touchend", cancelPress);
+    map.on("touchcancel", cancelPress);
+    map.on("contextmenu", (e) => live.current.onPickPlace?.({ lat: e.lngLat.lat, lng: e.lngLat.lng, name: "Dropped pin" }));
+
+    // ---- tap a shop / landmark / place label → place card
+    const PLACE_LAYERS = new Set(["poi", "aerodrome_label", "mountain_peak", "place"]);
+    map.on("click", (e) => {
+      if (!live.current.onPickPlace) return;
+      const hit = map
+        .queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]])
+        .find((f: MapGeoJSONFeature) => f.sourceLayer && PLACE_LAYERS.has(f.sourceLayer) && (f.properties?.["name:en"] || f.properties?.name));
+      if (!hit) return;
+      const p = hit.properties || {};
+      const coords = hit.geometry.type === "Point" ? (hit.geometry.coordinates as [number, number]) : [e.lngLat.lng, e.lngLat.lat];
+      live.current.onPickPlace({
+        lat: coords[1],
+        lng: coords[0],
+        name: String(p["name:en"] || p.name),
+        kind: p.subclass || p.class ? String(p.subclass || p.class).replace(/_/g, " ") : undefined,
+      });
+    });
+    map.on("mousemove", (e) => {
+      const over = map
+        .queryRenderedFeatures(e.point)
+        .some((f: MapGeoJSONFeature) => f.sourceLayer && PLACE_LAYERS.has(f.sourceLayer));
+      map.getCanvas().style.cursor = over ? "pointer" : "";
+    });
+
+    const markers = riderMarkers.current;
+    return () => {
+      cancelPress();
+      markers.forEach(m => m.remove());
+      markers.clear();
+      map.remove();
+      mapRef.current = null;
+    };
   }, []);
 
-  const handleZoomOut = useCallback(() => {
-    if (mapRef.current) {
-      mapRef.current.zoomOut();
-    }
-  }, []);
+  // ------------------------------------------------ overlay sources/layers
+  // Added on every style load (switching map type wipes custom layers)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || styleVersion === 0) return;
 
-  const handleToggleMapType = useCallback(() => {
-    const types: MapType[] = ['standard', 'satellite', 'terrain'];
-    const currentIndex = types.indexOf(mapType);
-    setMapType(types[(currentIndex + 1) % types.length]);
+    const firstSymbol = map.getStyle().layers?.find(l => l.type === "symbol")?.id;
+    const add = (layer: maplibregl.AddLayerObject) => { if (!map.getLayer(layer.id)) map.addLayer(layer, firstSymbol); };
+
+    for (const id of ["rt-accuracy", "rt-route", "rt-route-straight"]) {
+      if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: EMPTY });
+    }
+    add({ id: "rt-accuracy-fill", type: "fill", source: "rt-accuracy", paint: { "fill-color": "#3b82f6", "fill-opacity": 0.12 } });
+    add({ id: "rt-accuracy-line", type: "line", source: "rt-accuracy", paint: { "line-color": "#3b82f6", "line-opacity": 0.35, "line-width": 1 } });
+    add({
+      id: "rt-route-straight", type: "line", source: "rt-route-straight",
+      layout: { "line-cap": "round" },
+      paint: { "line-color": "#f59e0b", "line-width": 3, "line-dasharray": [2, 2] },
+    });
+    add({
+      id: "rt-route-casing", type: "line", source: "rt-route",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#1e40af", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 5, 16, 11, 19, 20] },
+    });
+    add({
+      id: "rt-route-line", type: "line", source: "rt-route",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#3b82f6", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 16, 7, 19, 14] },
+    });
+  }, [styleVersion]);
+
+  // 3D buildings (vector styles) — Google-style extruded blocks when tilted
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || styleVersion === 0) return;
+    const vector = MAP_STYLES[mapType].vector;
+    const want = (is3D || navigating) && vector;
+    const existing = map.getStyle().layers?.filter(l => l.type === "fill-extrusion").map(l => l.id) ?? [];
+
+    if (want && existing.length === 0 && map.getSource("openmaptiles")) {
+      const firstSymbol = map.getStyle().layers?.find(l => l.type === "symbol")?.id;
+      map.addLayer({
+        id: "rt-3d-buildings",
+        type: "fill-extrusion",
+        source: "openmaptiles",
+        "source-layer": "building",
+        minzoom: 14,
+        paint: {
+          "fill-extrusion-color": "#d6d3d1",
+          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 8],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-opacity": 0.75,
+        },
+      }, firstSymbol);
+    }
+    for (const id of existing) {
+      map.setLayoutProperty(id, "visibility", want ? "visible" : "none");
+    }
+  }, [is3D, navigating, mapType, styleVersion]);
+
+  // switch map type
+  const firstStyle = useRef(true);
+  useEffect(() => {
+    if (firstStyle.current) { firstStyle.current = false; return; }
+    mapRef.current?.setStyle(MAP_STYLES[mapType].style);
   }, [mapType]);
 
-  const handleFocusGroup = useCallback(() => {
-    const located = riders.filter(r => r.location.lat !== 0 || r.location.lng !== 0);
-    if (mapRef.current && located.length > 0) {
-      const bounds = L.latLngBounds(located.map(r => [r.location.lat, r.location.lng]));
-      mapRef.current.fitBounds(bounds, { padding: [50, 50] });
-    }
-  }, [riders]);
+  // ------------------------------------------------------------ route data
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || styleVersion === 0) return;
+    const road = map.getSource("rt-route") as GeoJSONSource | undefined;
+    const straight = map.getSource("rt-route-straight") as GeoJSONSource | undefined;
+    if (!road || !straight) return;
 
-  const handleUserInteraction = useCallback(() => {
-    if (followMode) {
-      onToggleFollow();
+    if (showRoute && routeGeometry && routeGeometry.length >= 2) {
+      road.setData(lineFeature(routeGeometry));
+      straight.setData(EMPTY);
+    } else if (showRoute && destination && userLoc) {
+      const pts: [number, number][] = [[userLoc.lat, userLoc.lng], ...waypoints.map(w => [w.lat, w.lng] as [number, number]), [destination.lat, destination.lng]];
+      road.setData(EMPTY);
+      straight.setData(lineFeature(pts));
+    } else {
+      road.setData(EMPTY);
+      straight.setData(EMPTY);
     }
-  }, [followMode, onToggleFollow]);
+  }, [routeGeometry, showRoute, destination, waypoints, userLoc?.lat, userLoc?.lng, styleVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleMapReady = useCallback((map: L.Map) => {
-    mapRef.current = map;
+  // accuracy halo
+  useEffect(() => {
+    const map = mapRef.current;
+    const src = map?.getSource("rt-accuracy") as GeoJSONSource | undefined;
+    if (!src) return;
+    src.setData(userLoc && accuracy && accuracy > 5 ? circlePolygon(userLoc.lat, userLoc.lng, Math.min(accuracy, 500)) : EMPTY);
+  }, [userLoc?.lat, userLoc?.lng, accuracy, styleVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // --------------------------------------------------------- rider markers
+  const updateArrowRotations = useCallback(() => {
+    const b = mapRef.current?.getBearing() ?? 0;
+    riderMarkers.current.forEach(m => {
+      const el = m.getElement();
+      const h = Number(el.dataset.heading || 0);
+      el.style.setProperty("--rt-rot", `${h - b}deg`);
+    });
   }, []);
 
-  const handleZoomChange = useCallback((newZoom: number) => {
-    setZoom(newZoom);
-  }, []);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const seen = new Set<string>();
 
-  const tileConfig = tileLayerConfigs[mapType];
+    for (const rider of riders) {
+      if (!hasLocation(rider)) continue;
+      seen.add(rider.id);
+      const isMe = rider.id === currentUserId;
+      let marker = riderMarkers.current.get(rider.id);
+      if (!marker) {
+        const el = riderElement();
+        marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([rider.location.lng, rider.location.lat]).addTo(map);
+        if (!isMe) marker.setPopup(new maplibregl.Popup({ offset: 22, closeButton: false }));
+        riderMarkers.current.set(rider.id, marker);
+      }
+      const el = marker.getElement();
+      el.classList.toggle("rt-me", isMe);
+      el.classList.toggle("rt-offline", !rider.stats.isOnline);
+      el.classList.toggle("rt-has-heading", isMe ? heading != null : rider.location.speed > 2);
+      el.dataset.heading = String(isMe ? heading ?? 0 : rider.location.heading || 0);
+      (el.querySelector(".rt-dot") as HTMLElement).textContent = isMe ? "" : rider.name.charAt(0).toUpperCase();
+      (el.querySelector(".rt-label") as HTMLElement).textContent = isMe
+        ? ""
+        : `${rider.name} · ${Math.round(rider.location.speed)} km/h`;
+      marker.setLngLat([rider.location.lng, rider.location.lat]);
+      marker.getPopup()?.setHTML(
+        `<div class="rt-popup"><strong>${esc(rider.name)}</strong><br/>` +
+        `<span style="color:${rider.stats.isOnline ? "#16a34a" : "#6b7280"}">${rider.stats.isOnline ? "● Online" : "○ Offline"}</span><br/>` +
+        `${Math.round(rider.location.speed)} km/h · 🔋 ${rider.stats.batteryLevel}%` +
+        (rider.stats.distanceToDest ? `<br/>${rider.stats.distanceToDest} km to go · ETA ${esc(rider.stats.eta)}` : "") +
+        `</div>`
+      );
+    }
+    riderMarkers.current.forEach((m, id) => {
+      if (!seen.has(id)) { m.remove(); riderMarkers.current.delete(id); }
+    });
+    updateArrowRotations();
+  }, [riders, currentUserId, heading, updateArrowRotations]);
 
-  // Riders that haven't sent a GPS fix yet sit at 0,0 — don't draw them
-  const visibleRiders = riders.filter(r => r.location.lat !== 0 || r.location.lng !== 0);
+  useEffect(() => { updateArrowRotations(); }, [bearing, updateArrowRotations]);
 
-  // Build route points for polyline
-  const routePoints: [number, number][] = routeGeometry && routeGeometry.length >= 2 ? [...routeGeometry] : [];
-  if (routePoints.length === 0 && currentUserLocation) {
-    routePoints.push([currentUserLocation.lat, currentUserLocation.lng]);
-  }
-  if (!routeGeometry || routeGeometry.length < 2) {
-    waypoints.forEach(wp => routePoints.push([wp.lat, wp.lng]));
+  // ------------------------------------------ waypoint / destination pins
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    staticMarkers.current.forEach(m => m.remove());
+    staticMarkers.current = [];
+
+    waypoints.forEach((wp, i) => {
+      const el = document.createElement("div");
+      el.className = "rt-waypoint";
+      el.style.background = WAYPOINT_COLORS[wp.type] || WAYPOINT_COLORS.custom;
+      el.textContent = String(i + 1);
+      staticMarkers.current.push(
+        new maplibregl.Marker({ element: el })
+          .setLngLat([wp.lng, wp.lat])
+          .setPopup(new maplibregl.Popup({ offset: 18, closeButton: false }).setHTML(`<div class="rt-popup"><strong>${esc(wp.name)}</strong><br/>${esc(wp.type)} stop</div>`))
+          .addTo(map)
+      );
+    });
+
     if (destination) {
-      routePoints.push([destination.lat, destination.lng]);
+      const el = pinElement("#dc2626", `<div class="rt-pin-label">${esc(destination.address || "Destination")}</div>`);
+      staticMarkers.current.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([destination.lng, destination.lat]).addTo(map));
     }
-  }
+  }, [waypoints, destination]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    placeMarker.current?.remove();
+    placeMarker.current = null;
+    if (map && selectedPlace) {
+      placeMarker.current = new maplibregl.Marker({ element: pinElement("#ea4335"), anchor: "bottom" })
+        .setLngLat([selectedPlace.lng, selectedPlace.lat])
+        .addTo(map);
+      if (!followMode) map.easeTo({ center: [selectedPlace.lng, selectedPlace.lat], duration: 500 });
+    }
+  }, [selectedPlace]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------------------------------------------------------------- camera
+  // Navigation start → heading-up, tilted like Google Maps; end → back to normal
+  const wasNavigating = useRef(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (navigating && !wasNavigating.current) {
+      setOrientation("heading");
+      if (!followMode) onToggleFollow();
+    } else if (!navigating && wasNavigating.current) {
+      setOrientation("north");
+      map.easeTo({ pitch: is3D ? TILT_PITCH : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 700 });
+    }
+    wasNavigating.current = navigating;
+  }, [navigating]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Follow the rider
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !userLoc) return;
+
+    if (!centeredOnce.current) {
+      centeredOnce.current = true;
+      map.jumpTo({ center: [userLoc.lng, userLoc.lat], zoom: 15 });
+    }
+    if (!followMode) return;
+
+    const headingUp = orientation === "heading";
+    const navCam = navigating && headingUp;
+    const h = map.getContainer().clientHeight;
+    map.easeTo({
+      center: [userLoc.lng, userLoc.lat],
+      bearing: headingUp ? live.current.heading : orientation === "north" && !navigating ? map.getBearing() : 0,
+      pitch: navCam ? NAV_PITCH : map.getPitch(),
+      zoom: navCam ? Math.max(map.getZoom(), 16.5) : map.getZoom(),
+      // push the rider into the lower part of the screen so you see more road ahead
+      padding: navCam ? { top: h * 0.35, bottom: 0, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
+      duration: 900,
+      essential: true,
+    });
+  }, [followMode, userLoc?.lat, userLoc?.lng, orientation, navigating, orientation === "heading" ? Math.round((heading ?? 0) / 3) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tilt / 3D toggle
+  const first3D = useRef(true);
+  useEffect(() => {
+    if (first3D.current) { first3D.current = false; return; }
+    mapRef.current?.easeTo({ pitch: is3D ? TILT_PITCH : 0, duration: 600 });
+  }, [is3D]);
+
+  // ------------------------------------------------------------ actions
+  const handleLocate = () => {
+    onUserGesture?.();
+    if (!followMode) {
+      onToggleFollow();
+      if (userLoc) mapRef.current?.easeTo({ center: [userLoc.lng, userLoc.lat], zoom: Math.max(mapRef.current.getZoom(), 15), duration: 600 });
+    } else {
+      // second tap: compass mode (map turns with you); third: back to north-up
+      setOrientation(o => (o === "north" ? "heading" : "north"));
+      if (orientation === "heading") mapRef.current?.easeTo({ bearing: 0, duration: 500 });
+    }
+  };
+
+  const handleCompass = () => {
+    onUserGesture?.();
+    setOrientation("north");
+    mapRef.current?.easeTo({ bearing: 0, pitch: navigating ? mapRef.current.getPitch() : 0, duration: 500 });
+    if (!navigating) setIs3D(false);
+  };
+
+  const handleFocusGroup = () => {
+    const located = riders.filter(hasLocation);
+    if (!mapRef.current || located.length === 0) return;
+    if (followMode) onToggleFollow();
+    const bounds = new maplibregl.LngLatBounds();
+    located.forEach(r => bounds.extend([r.location.lng, r.location.lat]));
+    if (destination) bounds.extend([destination.lng, destination.lat]);
+    mapRef.current.fitBounds(bounds, { padding: 80, maxZoom: 16, bearing: 0, pitch: 0, duration: 800 });
+  };
+
+  const LocateIcon = !followMode ? Locate : orientation === "heading" ? Navigation2 : LocateFixed;
+  const btn = "w-10 h-10 rounded-full bg-background/95 backdrop-blur shadow-lg border border-border/60 flex items-center justify-center active:scale-95 transition-transform touch-manipulation";
 
   return (
     <div className={cn("relative w-full h-full", className)}>
-      <MapContainer
-        center={defaultCenter}
-        zoom={zoom}
-        className="w-full h-full z-0"
-        zoomControl={false}
-        style={{ background: 'hsl(220, 20%, 8%)' }}
-      >
-        <TileLayer
-          url={tileConfig.url}
-          attribution={tileConfig.attribution}
-        />
-        
-        <MapController 
-          followMode={followMode} 
-          currentUserLocation={currentUserLocation}
-          onUserInteraction={handleUserInteraction}
-          onMapReady={handleMapReady}
-          onZoomChange={handleZoomChange}
-        />
+      <div ref={containerRef} className="absolute inset-0 rt-map" />
 
-        {/* Route polyline */}
-        {showRoute && routePoints.length >= 2 && (
-          <Polyline
-            positions={routePoints}
-            pathOptions={{
-              color: '#f59e0b',
-              weight: 4,
-              opacity: 0.8,
-              dashArray: routeGeometry && routeGeometry.length >= 2 ? undefined : '8 8'
-            }}
-          />
-        )}
+      {/* Left control column (keeps clear of the speed/turn cards at the top) */}
+      <div className="absolute top-24 left-2 sm:left-3 z-[5] flex flex-col gap-2">
+        {/* Compass: needle points to real north; tap to reset */}
+        <button onClick={handleCompass} className={btn} aria-label={`Compass, map rotated ${Math.round(bearing)} degrees. Tap to face north`}>
+          <svg width="22" height="22" viewBox="0 0 24 24" style={{ transform: `rotate(${-bearing}deg)`, transition: "transform 120ms linear" }}>
+            <path d="M12 2 L16 12 L12 10.5 L8 12 Z" fill="#ef4444" />
+            <path d="M12 22 L8 12 L12 13.5 L16 12 Z" fill="currentColor" opacity="0.55" />
+          </svg>
+        </button>
 
-        {/* Rider markers */}
-        {visibleRiders.map(rider => (
-          <Marker
-            key={rider.id}
-            position={[rider.location.lat, rider.location.lng]}
-            icon={createRiderIcon(rider, rider.id === currentUserId)}
-            zIndexOffset={rider.id === currentUserId ? 1000 : 100}
-          >
-            <Popup>
-              <div style={{ textAlign: 'center', minWidth: '100px' }}>
-                <strong>{rider.name}</strong><br/>
-                <span style={{ color: rider.stats.isOnline ? '#22c55e' : '#6b7280' }}>
-                  {rider.stats.isOnline ? '● Online' : '○ Offline'}
-                </span><br/>
-                <span>{Math.round(rider.location.speed)} km/h</span><br/>
-                <span>🔋 {rider.stats.batteryLevel}%</span>
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+        <button onClick={handleLocate} className={cn(btn, followMode && "text-blue-500")} aria-label="My location (tap again for compass mode)">
+          <LocateIcon className="w-5 h-5" />
+        </button>
 
-        {/* Waypoint markers */}
-        {waypoints.map((waypoint, index) => (
-          <Marker
-            key={waypoint.id}
-            position={[waypoint.lat, waypoint.lng]}
-            icon={createWaypointIcon(index, waypoint.type)}
-          >
-            <Popup>
-              <strong>{waypoint.name}</strong><br/>
-              {waypoint.type}
-            </Popup>
-          </Marker>
-        ))}
+        <button onClick={() => setShowLayers(s => !s)} className={cn(btn, showLayers && "text-primary")} aria-label="Map type and details">
+          <Layers className="w-5 h-5" />
+        </button>
 
-        {/* Destination marker */}
-        {destination && (
-          <Marker
-            position={[destination.lat, destination.lng]}
-            icon={createDestinationIcon(destination.address)}
-          />
-        )}
-      </MapContainer>
+        <button onClick={() => setIs3D(v => !v)} className={cn(btn, is3D && "text-primary")} aria-label="Toggle 3D view">
+          <Box className="w-5 h-5" />
+        </button>
 
-      {/* Compass widget - responsive positioning */}
-      <div className="absolute top-2 left-2 sm:top-4 sm:left-4 z-[1000]">
-        <CompassWidget heading={heading} />
-      </div>
+        <button onClick={handleFocusGroup} className={btn} aria-label="Show whole group">
+          <Users className="w-5 h-5" />
+        </button>
 
-      {/* Map controls - responsive positioning */}
-      <div className="absolute top-2 right-2 sm:top-4 sm:right-4 z-[1000]">
-        <MapControls
-          followMode={followMode}
-          onToggleFollow={onToggleFollow}
-          onZoomIn={handleZoomIn}
-          onZoomOut={handleZoomOut}
-          onToggleMapType={handleToggleMapType}
-          onToggleRoute={() => setShowRoute(!showRoute)}
-          onFocusGroup={handleFocusGroup}
-          showRoute={showRoute}
-        />
-      </div>
-
-      {/* Map legend - responsive */}
-      <div className="absolute bottom-2 left-2 sm:bottom-4 sm:left-4 glass-card p-2 sm:p-3 z-[1000]">
-        <div className="flex items-center gap-2 sm:gap-4 text-[10px] sm:text-xs">
-          <div className="flex items-center gap-1 sm:gap-1.5">
-            <div className="w-2 h-2 sm:w-3 sm:h-3 rounded-full bg-primary" />
-            <span className="text-muted-foreground">You</span>
-          </div>
-          <div className="flex items-center gap-1 sm:gap-1.5">
-            <div className="w-2 h-2 sm:w-3 sm:h-3 rounded-full bg-card border border-primary" />
-            <span className="text-muted-foreground">Riders</span>
-          </div>
-          <div className="flex items-center gap-1 sm:gap-1.5 hidden sm:flex">
-            <div className="w-2 h-2 sm:w-3 sm:h-3 rounded-full bg-accent" />
-            <span className="text-muted-foreground">Dest</span>
-          </div>
+        <div className="hidden sm:flex flex-col rounded-full bg-background/95 shadow-lg border border-border/60 overflow-hidden">
+          <button onClick={() => mapRef.current?.zoomIn()} className="w-10 h-10 flex items-center justify-center" aria-label="Zoom in"><Plus className="w-4 h-4" /></button>
+          <div className="h-px bg-border" />
+          <button onClick={() => mapRef.current?.zoomOut()} className="w-10 h-10 flex items-center justify-center" aria-label="Zoom out"><Minus className="w-4 h-4" /></button>
         </div>
       </div>
 
-      {/* Zoom level indicator - responsive */}
-      <div className="absolute bottom-2 right-2 sm:bottom-4 sm:right-4 glass-card px-1.5 py-0.5 sm:px-2 sm:py-1 z-[1000]">
-        <span className="text-[10px] sm:text-xs text-muted-foreground font-mono">
-          {mapType.charAt(0).toUpperCase()}{mapType.slice(1)} • {zoom}x
-        </span>
-      </div>
+      {/* Layers panel */}
+      {showLayers && (
+        <div className="absolute top-24 left-14 sm:left-16 z-[6] w-60 glass-card p-3 animate-fade-in">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-semibold">Map type</span>
+            <button onClick={() => setShowLayers(false)} aria-label="Close"><X className="w-4 h-4" /></button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            {(Object.keys(MAP_STYLES) as MapType[]).map(t => (
+              <button
+                key={t}
+                onClick={() => setMapType(t)}
+                className={cn(
+                  "rounded-lg border px-2 py-2 text-xs font-medium transition-colors",
+                  mapType === t ? "border-primary bg-primary/15 text-primary" : "border-border bg-secondary/60"
+                )}
+              >
+                {MAP_STYLES[t].label}
+              </button>
+            ))}
+          </div>
+          <span className="text-sm font-semibold">Map details</span>
+          <div className="mt-2 space-y-2 text-sm">
+            <label className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2"><Box className="w-4 h-4" /> 3D buildings & tilt</span>
+              <input type="checkbox" checked={is3D} onChange={e => setIs3D(e.target.checked)} className="accent-[hsl(var(--primary))]" />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2"><RouteIcon className="w-4 h-4" /> Show route</span>
+              <input type="checkbox" checked={showRoute} onChange={e => setShowRoute(e.target.checked)} className="accent-[hsl(var(--primary))]" />
+            </label>
+          </div>
+          <p className="mt-3 text-[11px] text-muted-foreground leading-snug">
+            Tip: two fingers to rotate or tilt. Long-press anywhere to drop a pin. Tap a place for details.
+          </p>
+        </div>
+      )}
+
+      {/* Re-centre pill when the user has panned away */}
+      {!followMode && userLoc && (
+        <button
+          onClick={handleLocate}
+          className="absolute bottom-16 left-1/2 -translate-x-1/2 z-[5] glass-card px-4 py-2 flex items-center gap-2 text-sm font-medium text-blue-500 shadow-lg active:scale-95 transition-transform"
+        >
+          <Crosshair className="w-4 h-4" /> Re-centre
+        </button>
+      )}
+
+      {isLoadingLocation && !userLoc && (
+        <div className="absolute inset-0 z-[4] pointer-events-none flex items-center justify-center">
+          <div className="w-4 h-4 rounded-full bg-blue-500 animate-ping" />
+        </div>
+      )}
     </div>
   );
 }
