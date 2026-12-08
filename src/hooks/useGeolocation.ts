@@ -12,6 +12,7 @@ interface GeolocationState {
   /** Phone compass direction (null if unavailable / not granted) */
   compassHeading: number | null;
   accuracy: number | null;
+  altitude: number | null;
   timestamp: number | null;
   error: string | null;
   loading: boolean;
@@ -68,6 +69,7 @@ export function useGeolocation(enableHighAccuracy = true) {
     courseHeading: null,
     compassHeading: null,
     accuracy: null,
+    altitude: null,
     timestamp: null,
     error: null,
     loading: true,
@@ -145,6 +147,7 @@ export function useGeolocation(enableHighAccuracy = true) {
           courseHeading: courseRef.current,
           heading: combine(),
           accuracy,
+          altitude: position.coords.altitude ?? null,
           timestamp: t,
           error: null,
           loading: false,

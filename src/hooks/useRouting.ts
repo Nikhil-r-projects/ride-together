@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 
 interface RoutePoint {
   lat: number;
@@ -25,12 +25,14 @@ export function useRouting() {
   const [route, setRoute] = useState<RouteInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef(0);
 
   const calculateRoute = useCallback(async (
     start: RoutePoint,
     end: RoutePoint,
     waypoints: RoutePoint[] = []
   ): Promise<RouteInfo | null> => {
+    const reqId = ++requestRef.current;
     setLoading(true);
     setError(null);
 
@@ -42,20 +44,34 @@ export function useRouting() {
         `${end.lng},${end.lat}`
       ].join(';');
 
-      // Use OSRM demo server for routing (free, no API key needed)
-      const response = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
-      );
-
-      if (!response.ok) {
-        throw new Error('Failed to fetch route');
+      // Free OSRM servers (no API key). If the first is down or rate-limited, try the next.
+      const query = `${coords}?overview=full&geometries=geojson&steps=true`;
+      const servers = [
+        `https://router.project-osrm.org/route/v1/driving/${query}`,
+        `https://routing.openstreetmap.de/routed-car/route/v1/driving/${query}`,
+      ];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let data: any = null;
+      let lastError: unknown = null;
+      for (const url of servers) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const response = await fetch(url, { signal: controller.signal });
+          if (!response.ok) throw new Error(`Routing server error ${response.status}`);
+          const json = await response.json();
+          if (json.code === 'NoRoute') throw new Error('No road route between these points');
+          if (json.code !== 'Ok' || !json.routes?.length) throw new Error('No route found');
+          data = json;
+          break;
+        } catch (e) {
+          lastError = e;
+          if (e instanceof Error && e.message.startsWith('No road route')) break; // don't retry impossible routes
+        } finally {
+          clearTimeout(timer);
+        }
       }
-
-      const data = await response.json();
-
-      if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
-        throw new Error('No route found');
-      }
+      if (!data) throw lastError instanceof Error ? lastError : new Error('Routing unavailable');
 
       const osrmRoute = data.routes[0];
       
@@ -77,6 +93,7 @@ export function useRouting() {
         )
       };
 
+      if (reqId !== requestRef.current) return routeInfo; // a newer request superseded this one
       setRoute(routeInfo);
       setLoading(false);
       return routeInfo;
@@ -89,6 +106,7 @@ export function useRouting() {
   }, []);
 
   const clearRoute = useCallback(() => {
+    requestRef.current++;
     setRoute(null);
     setError(null);
   }, []);

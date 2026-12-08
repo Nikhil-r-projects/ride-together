@@ -7,18 +7,25 @@ import { SpeedDisplay } from "@/components/SpeedDisplay";
 import { StatsBar } from "@/components/StatsBar";
 import { RiderCard } from "@/components/RiderCard";
 import { AlertButton } from "@/components/AlertButton";
-import { VoiceChat } from "@/components/VoiceChat";
 import { QuickActions } from "@/components/QuickActions";
 import { NavigationSearch } from "@/components/NavigationSearch";
 import { WeatherWidget } from "@/components/WeatherWidget";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { GroupChat } from "@/components/GroupChat";
-import { RideRecorder } from "@/components/RideRecorder";
+import { RideSummary } from "@/components/RideSummary";
 import { WaypointManager } from "@/components/WaypointManager";
 import { RideHistory } from "@/components/RideHistory";
 import { TurnByTurn, TurnByTurnCompact } from "@/components/TurnByTurn";
 import type { PickedPlace } from "@/components/LiveMap";
 import { useVoiceGuidance } from "@/hooks/useVoiceGuidance";
+import { useRideRecorder, loadPendingRide, clearPendingRide, type FinishedRecording } from "@/hooks/useRideRecorder";
+import { useWakeLock } from "@/hooks/useWakeLock";
+import { useSettings } from "@/lib/settings";
+import { alertFeedback, unlockAudio } from "@/lib/alerts";
+import { buildSummary, saveRide, renameRide, fetchGroupTracks, fetchGroupEvents, type RideSummaryData } from "@/lib/ridesApi";
+import { formatDuration as formatClock } from "@/lib/rideTrack";
+import { getSavedRiderName } from "@/lib/riderAuth";
+import { supabase } from "@/integrations/supabase/client";
 import { LocationPermissionPrompt } from "@/components/LocationPermissionPrompt";
 import { useToast } from "@/hooks/use-toast";
 import { useRouting, formatDistance, formatDuration } from "@/hooks/useRouting";
@@ -26,7 +33,7 @@ import { useWeather } from "@/hooks/useWeather";
 import { useGroupMessages, type ChatMessage } from "@/hooks/useGroupMessages";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
-import { ChevronUp, ChevronDown, Users, Mic, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2 } from "lucide-react";
+import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag } from "lucide-react";
 import type { Group, NavigationPoint, Waypoint } from "@/types";
 
 // Create mock data dynamically based on user's actual location
@@ -67,19 +74,23 @@ function createMockGroup(userLat?: number | null, userLng?: number | null): Grou
 function SessionContent() {
   const {
     group, riders, currentRiderId, groupId, isLeader, loading, error, geolocation,
-    setDestination, addWaypoint, removeWaypoint,
+    setDestination, addWaypoint, removeWaypoint, syncStatus, queuedPoints,
   } = useGroup();
+  const { settings } = useSettings();
+  const hud = settings.hud;
   const navigate = useNavigate();
   const [followMode, setFollowMode] = useState(true);
   const [showRiderList, setShowRiderList] = useState(false);
-  const [showVoiceChat, setShowVoiceChat] = useState(false);
   const [showNavSearch, setShowNavSearch] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
+  const recorder = useRideRecorder();
+  const [summary, setSummary] = useState<RideSummaryData | null>(null);
+  const [freshSummary, setFreshSummary] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const wakeLock = useWakeLock(settings.keepScreenOn);
   const [localWaypoints, setLocalWaypoints] = useState<Waypoint[]>([]);
   const [localDestination, setLocalDestination] = useState<Group['destination']>(null);
   const { toast } = useToast();
@@ -227,7 +238,7 @@ function SessionContent() {
       description: msg.lat != null && msg.lng != null ? `${msg.content} · tap the chat to see their location` : msg.content,
       variant: isSos ? "destructive" : "default",
     });
-    try { navigator.vibrate?.(isSos ? [300, 100, 300, 100, 300] : 200); } catch { /* unsupported */ }
+    alertFeedback(isSos ? 'sos' : 'wait');
   }, [toast]);
 
   const { messages, send, unread, markRead } = useGroupMessages({
@@ -345,6 +356,130 @@ function SessionContent() {
     if (geolocation.compassNeedsPermission) geolocation.requestCompass();
   };
 
+  // ---- Ride recording -------------------------------------------------------
+  // feed GPS into the recorder
+  useEffect(() => {
+    if (recorder.status !== 'recording' || geolocation.latitude == null || geolocation.longitude == null) return;
+    recorder.addFix(geolocation.latitude, geolocation.longitude, geolocation.accuracy, geolocation.speed || 0, geolocation.altitude, geolocation.timestamp ?? undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geolocation.timestamp, recorder.status]);
+
+  const startRecording = () => {
+    unlockAudio();
+    recorder.start({ name: isLive ? activeGroup.name : "", groupId: isLive ? groupId : null });
+    toast({ title: "● Recording your ride", description: "Keep the app open — your track is saved as you go." });
+  };
+
+  const finishRide = useCallback(async (rec: FinishedRecording) => {
+    if (rec.track.length < 2) {
+      clearPendingRide();
+      toast({ title: "Ride too short to save", description: "Fewer than 2 GPS points were recorded." });
+      return;
+    }
+    setFinishing(true);
+    try {
+      let others: Awaited<ReturnType<typeof fetchGroupTracks>> = [];
+      let events: Awaited<ReturnType<typeof fetchGroupEvents>> | undefined;
+      if (rec.meta.groupId && currentRiderId) {
+        // group data makes the sectors & awards; never let a bad network block the summary
+        const timeout = new Promise<null>(r => setTimeout(() => r(null), 15000));
+        const fetched = await Promise.race([
+          Promise.all([
+            fetchGroupTracks(rec.meta.groupId, rec.startedAt, rec.endedAt, currentRiderId),
+            fetchGroupEvents(rec.meta.groupId, rec.startedAt, rec.endedAt),
+          ]).catch(() => null),
+          timeout,
+        ]);
+        if (fetched) [others, events] = fetched;
+      }
+      const built = buildSummary(rec, {
+        myId: currentRiderId || "me",
+        myName: getSavedRiderName() || "You",
+        others,
+        events,
+      });
+      const saved = await saveRide(built, isLive ? currentRiderId : null).catch(() => ({ ...built, saved: "local" as const }));
+      clearPendingRide();
+      setFreshSummary(true);
+      setSummary(saved);
+    } catch (err) {
+      toast({ title: "Couldn't build the ride summary", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setFinishing(false);
+    }
+  }, [currentRiderId, isLive, toast]);
+
+  const stopRecording = () => {
+    const rec = recorder.stop();
+    if (rec) void finishRide(rec);
+  };
+
+  // A ride stopped earlier whose summary never got saved (app closed mid-way)
+  const pendingChecked = useRef(false);
+  useEffect(() => {
+    if (pendingChecked.current || loading) return;
+    pendingChecked.current = true;
+    const pending = loadPendingRide();
+    if (pending) void finishRide(pending);
+  }, [loading, finishRide]);
+
+  // Auto-record when a live group ride opens
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStarted.current || !isLive || !settings.autoRecord || recorder.status !== 'idle' || loadPendingRide()) return;
+    if (geolocation.latitude == null) return;
+    autoStarted.current = true;
+    recorder.start({ name: activeGroup.name, groupId });
+    toast({ title: "● Ride recording started", description: "Turn this off in Settings → Auto-record." });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, settings.autoRecord, recorder.status, geolocation.latitude != null]);
+
+  if (recorder.resumed && !autoStarted.current) autoStarted.current = true;
+
+  // Speed alert (with hysteresis so it doesn't nag)
+  const overLimit = useRef(false);
+  const lastSpeedAlert = useRef(0);
+  useEffect(() => {
+    const limit = settings.speedAlert;
+    if (!limit) return;
+    const v = geolocation.speed || 0;
+    if (v > limit && !overLimit.current && Date.now() - lastSpeedAlert.current > 30000) {
+      overLimit.current = true;
+      lastSpeedAlert.current = Date.now();
+      alertFeedback('speed');
+      toast({ title: `⚠️ Over ${limit} km/h`, description: "Ease off — your speed alert was triggered." });
+    } else if (v < limit - 5) {
+      overLimit.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geolocation.speed, settings.speedAlert]);
+
+  // housekeeping: purge old raw GPS (privacy) once per visit
+  useEffect(() => {
+    if (isLive) supabase.rpc('purge_old_gps').then(() => {}, () => {});
+  }, [isLive]);
+
+  // Gap to the rider closest to the destination (F1-style "interval")
+  const gapInfo = useMemo(() => {
+    if (!destination || activeRiders.length < 2) return null;
+    const located = activeRiders.filter(r => r.location.lat !== 0 || r.location.lng !== 0);
+    if (located.length < 2) return null;
+    const withDist = located
+      .map(r => ({ r, d: haversine(r.location, destination) }))
+      .sort((a, b) => a.d - b.d);
+    const myIdx = withDist.findIndex(x => x.r.id === currentUserId);
+    if (myIdx === -1) return null;
+    if (myIdx === 0) {
+      const second = withDist[1];
+      return { pos: 1, text: `Leading · +${formatDistance(second.d - withDist[0].d)} to ${second.r.name}` };
+    }
+    const ahead = withDist[myIdx - 1];
+    return { pos: myIdx + 1, text: `${formatDistance(withDist[myIdx].d - ahead.d)} behind ${ahead.r.name}` };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [destination?.lat, destination?.lng, activeRiders.map(r => `${r.id}${r.location.lat.toFixed(4)}${r.location.lng.toFixed(4)}`).join("|"), currentUserId]);
+
+  const recording = recorder.status !== 'idle';
+
   const openChat = () => { setShowChat(true); markRead(); };
   const goHome = () => navigate("/");
 
@@ -377,7 +512,7 @@ function SessionContent() {
   }
 
   return (
-    <div className="h-[100dvh] flex flex-col bg-background overflow-hidden safe-area-top safe-area-bottom">
+    <div className="h-[100dvh] flex flex-col bg-background overflow-hidden safe-area-top safe-area-bottom" onPointerDownCapture={unlockAudio}>
       <GroupHeader group={activeGroup} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={goHome} />
 
       <div className="flex-1 relative overflow-hidden">
@@ -410,30 +545,56 @@ function SessionContent() {
           </div>
         )}
 
-        {/* Location loading indicator */}
-        {geolocation.loading && !hasLocationError && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20">
-            <div className="glass-card px-3 py-1.5 flex items-center gap-2">
+        {/* Status row: GPS, sync, recording, gap — right side, under the top cards */}
+        <div className="absolute top-[88px] right-2 sm:right-3 z-10 flex flex-col items-end gap-1.5 pointer-events-none">
+          {geolocation.loading && !hasLocationError && (
+            <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
               <Loader2 className="w-3 h-3 animate-spin text-primary" />
-              <span className="text-xs text-muted-foreground">Getting location...</span>
+              <span className="text-xs text-muted-foreground">Finding GPS…</span>
             </div>
-          </div>
-        )}
-
-        {/* Connection status indicator */}
-        {group && !geolocation.loading && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20">
-            <div className="glass-card px-3 py-1 flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-              <span className="text-xs text-muted-foreground">Live</span>
+          )}
+          {isLive && syncStatus !== 'online' && (
+            <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
+              {syncStatus === 'offline' ? <WifiOff className="w-3.5 h-3.5 text-warning" /> : <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />}
+              <span className="text-xs">{syncStatus === 'offline' ? 'Offline' : 'Syncing'}{queuedPoints > 0 ? ` · ${queuedPoints} saved` : ''}</span>
             </div>
-          </div>
-        )}
+          )}
+          {recording && (
+            <div className="glass-card pl-3 pr-1 py-1 flex items-center gap-2 pointer-events-auto">
+              <span className={`w-2.5 h-2.5 rounded-full bg-destructive ${recorder.status === 'recording' ? 'animate-pulse' : 'opacity-40'}`} />
+              <span className="text-xs font-semibold tabular-nums">
+                {formatClock(recorder.live.elapsedS)} · {recorder.live.distanceKm.toFixed(1)} km
+              </span>
+              <button
+                onClick={() => (recorder.status === 'recording' ? recorder.pause() : recorder.resume())}
+                className="w-7 h-7 rounded-full bg-secondary flex items-center justify-center"
+                aria-label={recorder.status === 'recording' ? 'Pause recording' : 'Resume recording'}
+              >
+                {recorder.status === 'recording' ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+              <button onClick={stopRecording} className="h-7 px-2.5 rounded-full bg-destructive text-destructive-foreground text-xs font-semibold flex items-center gap-1" aria-label="Finish ride">
+                <Flag className="w-3 h-3" /> Finish
+              </button>
+            </div>
+          )}
+          {hud.groupGap && gapInfo && (
+            <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
+              <span className="font-display font-bold text-sm text-primary">P{gapInfo.pos}</span>
+              <span className="text-xs tabular-nums">{gapInfo.text}</span>
+            </div>
+          )}
+          {recording && settings.keepScreenOn && !wakeLock.supported && (
+            <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto max-w-[220px]">
+              <Sun className="w-3.5 h-3.5 text-warning shrink-0" />
+              <span className="text-[11px]">Keep the screen on — tracking pauses when the phone locks</span>
+            </div>
+          )}
+        </div>
 
         {/* Top overlays - responsive */}
         <div className="absolute top-3 left-2 right-2 sm:left-3 sm:right-3 flex gap-1.5 sm:gap-2 z-10">
-          <SpeedDisplay speed={currentSpeed} speedLimit={activeGroup.speedLimit} className="flex-shrink-0 w-[80px] sm:w-[100px] sm:max-w-[120px]" />
-          {navigating && turnInstruction ? (
+          {hud.speed && <SpeedDisplay speed={currentSpeed} speedLimit={settings.speedAlert || activeGroup.speedLimit} className="flex-shrink-0 w-[80px] sm:w-[100px] sm:max-w-[120px]" />}
+          {!hud.turnCard ? <div className="flex-1" /> : navigating && turnInstruction ? (
             <div className="flex-1 min-w-0">
               <button onClick={() => setShowSteps(v => !v)} className="w-full text-left active:scale-[0.98] transition-transform" aria-label="Show all directions">
                 <TurnByTurnCompact currentInstruction={turnInstruction} distanceToTurn={turnInstruction.distance} />
@@ -450,15 +611,8 @@ function SessionContent() {
               {destination ? (route ? <span className="flex items-center gap-2 text-primary font-medium"><Navigation className="w-4 h-4" /> Start navigation</span> : "Calculating route…") : "🔍 Search here or long-press the map"}
             </button>
           )}
-          {weather && <WeatherWidget weather={weather} className="hidden md:flex flex-shrink-0" />}
+          {hud.weather && weather && <WeatherWidget weather={weather} className="hidden md:flex flex-shrink-0" />}
         </div>
-
-        {/* Recording indicator */}
-        {isRecording && (
-          <div className="absolute top-16 sm:top-20 left-2 right-2 sm:left-3 sm:right-3 z-10">
-            <RideRecorder isRecording={isRecording} isPaused={isPaused} onStart={() => setIsRecording(true)} onPause={() => setIsPaused(true)} onResume={() => setIsPaused(false)} onStop={() => { setIsRecording(false); setIsPaused(false); }} onTakePhoto={() => toast({ title: "Photo saved!" })} currentSpeed={currentSpeed} />
-          </div>
-        )}
 
         {/* Side buttons - repositioned for mobile */}
         <div className="absolute bottom-40 sm:bottom-32 right-2 sm:right-3 flex flex-col gap-1.5 sm:gap-2 z-10">
@@ -469,9 +623,6 @@ function SessionContent() {
                 {unread > 9 ? "9+" : unread}
               </span>
             )}
-          </button>
-          <button onClick={() => setShowVoiceChat(!showVoiceChat)} className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation ${showVoiceChat ? 'bg-primary text-primary-foreground' : 'bg-secondary/90 backdrop-blur'}`}>
-            <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
           <button onClick={() => setShowWaypoints(true)} aria-label="Stops" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
             <Route className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -535,12 +686,11 @@ function SessionContent() {
           </div>
         )}
 
-        {showVoiceChat && <VoiceChat riders={activeRiders} currentUserId={currentUserId} className="absolute bottom-40 sm:bottom-32 left-2 right-14 sm:left-3 sm:right-16 z-10" />}
       </div>
 
       {/* Bottom panel - mobile optimized */}
       <div className="relative z-20 safe-area-bottom">
-        <QuickActions onNavigate={() => setShowNavSearch(true)} onFindGas={() => findNearby("petrol pump")} onFindRest={() => findNearby("restaurant cafe rest stop")} onTakePhoto={() => setIsRecording(true)} onShareLocation={handleShareLocation} onAddWaypoint={() => setShowWaypoints(true)} className="px-2 sm:px-3 py-2 bg-background/90 backdrop-blur" />
+        {hud.quickActions && <QuickActions onNavigate={() => setShowNavSearch(true)} onFindGas={() => findNearby("petrol pump")} onFindRest={() => findNearby("restaurant cafe rest stop")} onTakePhoto={() => (recording ? stopRecording() : startRecording())} recording={recording} onShareLocation={handleShareLocation} onAddWaypoint={() => setShowWaypoints(true)} className="px-2 sm:px-3 py-2 bg-background/90 backdrop-blur" />}
 
         <div className="absolute -top-12 sm:-top-10 left-1/2 -translate-x-1/2 flex gap-1.5 sm:gap-2 z-10">
           <button onClick={() => setShowRiderList(!showRiderList)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm active:scale-95 transition-transform touch-manipulation">
@@ -550,10 +700,10 @@ function SessionContent() {
           <button onClick={() => setShowHistory(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm active:scale-95 transition-transform touch-manipulation">
             <History className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
-          {!isRecording && <button onClick={() => setIsRecording(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm text-primary font-medium active:scale-95 transition-transform touch-manipulation">● REC</button>}
+          {!recording && <button onClick={startRecording} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm text-primary font-medium active:scale-95 transition-transform touch-manipulation" aria-label="Start recording ride">● REC</button>}
         </div>
 
-        <StatsBar eta={etaText} distance={Math.round(distanceKm * 10) / 10} ridersOnline={ridersOnline} totalRiders={activeRiders.length} weather={weather ?? undefined} />
+        {hud.statsBar && <StatsBar eta={etaText} distance={Math.round(distanceKm * 10) / 10} ridersOnline={ridersOnline} totalRiders={activeRiders.length} weather={hud.weather ? weather ?? undefined : undefined} />}
 
         {showRiderList && (
           <div className="max-h-[35vh] sm:max-h-[40vh] overflow-y-auto p-2 sm:p-3 space-y-2 border-t border-border/50 bg-background/95 backdrop-blur animate-fade-in">
@@ -583,7 +733,22 @@ function SessionContent() {
         onNavigateToWaypoint={(wp) => { setShowWaypoints(false); applyDestination({ lat: wp.lat, lng: wp.lng, address: wp.name }); }} 
         onClose={() => setShowWaypoints(false)} 
       />}
-      {showHistory && <RideHistory onClose={() => setShowHistory(false)} onViewRide={() => {}} />}
+      {showHistory && <RideHistory onClose={() => setShowHistory(false)} />}
+      {finishing && (
+        <div className="fixed inset-0 z-[65] bg-background/90 backdrop-blur flex flex-col items-center justify-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <p className="font-display text-lg font-semibold">Crunching sector times…</p>
+          <p className="text-xs text-muted-foreground">Pulling everyone's track for the timing tower</p>
+        </div>
+      )}
+      {summary && (
+        <RideSummary
+          summary={summary}
+          autoWrapped={freshSummary && settings.wrapped}
+          onClose={() => { setSummary(null); setFreshSummary(false); }}
+          onRename={(name) => { void renameRide(summary.id, name); }}
+        />
+      )}
     </div>
   );
 }

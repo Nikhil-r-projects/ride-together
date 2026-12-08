@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { ensureRider } from '@/lib/riderAuth';
+import { useSettings } from '@/lib/settings';
 import { createGroup as apiCreateGroup, joinGroup as apiJoinGroup } from '@/lib/groupApi';
 import { useGeolocation } from './useGeolocation';
 import { useRealtimeLocation } from './useRealtimeLocation';
@@ -90,9 +91,11 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
   });
 
   // Broadcast our location
-  const { broadcast } = useLocationBroadcast({
+  const { settings } = useSettings();
+  const { broadcast, status: syncStatus, queued: queuedPoints } = useLocationBroadcast({
     groupMembershipId: membership?.id || null,
-    enabled: !!membership
+    enabled: !!membership,
+    intervalMs: settings.batterySaver ? 8000 : 3000,
   });
 
   // Broadcast location when geolocation updates
@@ -106,7 +109,9 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
         accuracy: geo.accuracy
       });
     }
-  }, [geo.latitude, geo.longitude, geo.speed, geo.heading, membership, broadcast]);
+  // heading is left out on purpose: compass updates many times a second
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geo.latitude, geo.longitude, geo.speed, membership, broadcast]);
 
   // Fetch group data
   const fetchGroupData = useCallback(async (silent: boolean = false) => {
@@ -388,6 +393,8 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
     membership,
     groupId: resolvedGroupId,
     isLeader,
+    syncStatus,
+    queuedPoints,
     loading,
     error,
     geolocation: geo,

@@ -8,6 +8,8 @@ interface GroupContextValue {
   currentRiderId: string | null;
   groupId: string | null;
   isLeader: boolean;
+  syncStatus: 'online' | 'syncing' | 'offline';
+  queuedPoints: number;
   loading: boolean;
   error: string | null;
   geolocation: {
@@ -19,6 +21,8 @@ interface GroupContextValue {
     error: string | null;
     loading: boolean;
     permissionState: PermissionState | null;
+    altitude: number | null;
+    timestamp: number | null;
     courseHeading: number | null;
     compassHeading: number | null;
     compassNeedsPermission: boolean;

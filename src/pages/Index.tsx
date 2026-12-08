@@ -1,14 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { createGroup, joinGroup } from "@/lib/groupApi";
 import { getSavedRiderName, saveRiderName } from "@/lib/riderAuth";
+import { useInstallPrompt, promptInstall } from "@/lib/pwa";
+import { RideHistory } from "@/components/RideHistory";
 import { 
   Loader2,
   User,
   PlayCircle,
+  Download,
+  History,
+  Radio,
+  Trophy,
+  Sparkles,
 
   Users, 
   MapPin, 
@@ -26,6 +33,20 @@ const Index = () => {
   const [riderName, setRiderName] = useState(getSavedRiderName());
   const [rideName, setRideName] = useState("");
   const [busy, setBusy] = useState<"create" | "join" | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const { canInstall } = useInstallPrompt();
+  const [activeRide, setActiveRide] = useState<{ groupId: string | null; name: string } | null>(null);
+
+  // A ride still recording (app was closed mid-ride) → offer to jump back in
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("ride-together:active-ride");
+      if (raw) {
+        const r = JSON.parse(raw);
+        if (r?.meta && Date.now() - r.startedAt < 24 * 3600 * 1000) setActiveRide({ groupId: r.meta.groupId ?? null, name: r.meta.name || "Your ride" });
+      }
+    } catch { /* ignore */ }
+  }, []);
 
   const requireName = () => {
     const name = riderName.trim();
@@ -71,24 +92,36 @@ const Index = () => {
       <div className="flex-1 flex flex-col items-center justify-center px-6 py-12">
         {/* Logo */}
         <div className="mb-8 animate-scale-in">
-          <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-primary to-accent flex items-center justify-center shadow-[0_0_40px_hsl(25,95%,53%,0.3)]">
-            <Bike className="w-12 h-12 text-primary-foreground" />
-          </div>
+          <img src="/icon-192.png" alt="" width={96} height={96} className="w-24 h-24 rounded-2xl shadow-[0_0_40px_hsl(25,95%,53%,0.3)]" />
         </div>
 
         {/* Title */}
         <h1 className="text-4xl md:text-5xl font-display font-bold text-center mb-4 animate-fade-in">
           <span className="text-gradient">Ride Together</span>
           <br />
-          <span className="text-foreground">Stay Connected</span>
+          <span className="text-foreground">Never lose your crew</span>
         </h1>
 
         <p className="text-muted-foreground text-center max-w-md mb-12 animate-fade-in" style={{ animationDelay: '100ms' }}>
-          Track your group in real-time. Share routes, monitor speeds, and never lose a rider again.
+          Live map for your whole group, Google-style navigation, SOS in one tap — and F1-style sector times with Ride Wrapped when you're done.
         </p>
 
         {/* Action Cards */}
         <div className="w-full max-w-md space-y-4 animate-slide-up" style={{ animationDelay: '200ms' }}>
+          {activeRide && (
+            <button
+              onClick={() => navigate(activeRide.groupId ? `/session?groupId=${activeRide.groupId}` : "/session")}
+              className="w-full glass-card p-4 flex items-center gap-3 border border-destructive/40 text-left active:scale-[0.99] transition-transform"
+            >
+              <span className="w-3 h-3 rounded-full bg-destructive animate-pulse shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="font-semibold">Ride in progress</p>
+                <p className="text-xs text-muted-foreground truncate">{activeRide.name} — tap to resume recording</p>
+              </div>
+              <ChevronRight className="w-5 h-5 text-muted-foreground" />
+            </button>
+          )}
+
           {/* Rider name */}
           <div className="glass-card p-4 flex items-center gap-3">
             <User className="w-5 h-5 text-primary shrink-0" />
@@ -160,26 +193,37 @@ const Index = () => {
             <PlayCircle className="w-4 h-4" />
             Try the demo without an account
           </button>
+
+          <div className="grid grid-cols-2 gap-3">
+            <button onClick={() => setShowHistory(true)} className="glass-card h-12 flex items-center justify-center gap-2 text-sm font-medium active:scale-[0.98] transition-transform">
+              <History className="w-4 h-4 text-primary" /> Your rides
+            </button>
+            {canInstall ? (
+              <button onClick={() => promptInstall()} className="glass-card h-12 flex items-center justify-center gap-2 text-sm font-medium active:scale-[0.98] transition-transform">
+                <Download className="w-4 h-4 text-primary" /> Install app
+              </button>
+            ) : (
+              <button onClick={() => navigate("/session")} className="glass-card h-12 flex items-center justify-center gap-2 text-sm font-medium active:scale-[0.98] transition-transform">
+                <MapPin className="w-4 h-4 text-primary" /> Open map
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Features */}
       <div className="px-6 py-8 border-t border-border/50">
         <div className="max-w-md mx-auto grid grid-cols-3 gap-4">
-          <FeatureItem 
-            icon={<Navigation className="w-5 h-5" />}
-            label="Live Tracking"
-          />
-          <FeatureItem 
-            icon={<Shield className="w-5 h-5" />}
-            label="SOS Alerts"
-          />
-          <FeatureItem 
-            icon={<Zap className="w-5 h-5" />}
-            label="Speed Sync"
-          />
+          <FeatureItem icon={<Radio className="w-5 h-5" />} label="Live group map" />
+          <FeatureItem icon={<Navigation className="w-5 h-5" />} label="Voice turn-by-turn" />
+          <FeatureItem icon={<Shield className="w-5 h-5" />} label="SOS & wait alerts" />
+          <FeatureItem icon={<Trophy className="w-5 h-5" />} label="F1 sector times" />
+          <FeatureItem icon={<Sparkles className="w-5 h-5" />} label="Ride Wrapped" />
+          <FeatureItem icon={<Zap className="w-5 h-5" />} label="Works offline" />
         </div>
+        <p className="text-center text-[11px] text-muted-foreground mt-6">Free · no sign-up · your location is shared only with your ride</p>
       </div>
+      {showHistory && <RideHistory onClose={() => setShowHistory(false)} />}
     </div>
   );
 };

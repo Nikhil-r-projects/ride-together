@@ -211,6 +211,75 @@ export type Database = {
           },
         ]
       }
+      rides: {
+        Row: {
+          avg_speed: number
+          created_at: string
+          distance_km: number
+          elevation_gain: number
+          ended_at: string
+          group_id: string | null
+          id: string
+          max_speed: number
+          moving_time_s: number
+          name: string
+          rider_id: string
+          riders_count: number
+          started_at: string
+          summary: Json
+          track: Json
+        }
+        Insert: {
+          avg_speed?: number
+          created_at?: string
+          distance_km?: number
+          elevation_gain?: number
+          ended_at: string
+          group_id?: string | null
+          id?: string
+          max_speed?: number
+          moving_time_s?: number
+          name: string
+          rider_id: string
+          riders_count?: number
+          started_at: string
+          summary?: Json
+          track?: Json
+        }
+        Update: {
+          avg_speed?: number
+          created_at?: string
+          distance_km?: number
+          elevation_gain?: number
+          ended_at?: string
+          group_id?: string | null
+          id?: string
+          max_speed?: number
+          moving_time_s?: number
+          name?: string
+          rider_id?: string
+          riders_count?: number
+          started_at?: string
+          summary?: Json
+          track?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rides_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rides_rider_id_fkey"
+            columns: ["rider_id"]
+            isOneToOne: false
+            referencedRelation: "riders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       riders: {
         Row: {
           avatar_url: string | null
@@ -314,6 +383,8 @@ export type Database = {
       is_group_member: { Args: { group_uuid: string }; Returns: boolean }
       is_group_owner: { Args: { group_uuid: string }; Returns: boolean }
       join_group_by_code: { Args: { group_code: string }; Returns: string }
+      delete_my_data: { Args: never; Returns: undefined }
+      purge_old_gps: { Args: never; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

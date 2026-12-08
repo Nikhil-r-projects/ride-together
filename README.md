@@ -99,10 +99,23 @@ Fill in the necessary variables in your `.env` file to connect to required servi
 ### How a ride works
 1. Enter your name → **Start New Group** creates a ride and makes you the leader.
 2. Tap **Share** in the header to send the invite link (`/session?code=XXXXXX`) or the 6-letter code.
-3. Friends open the link or type the code under **Join a Ride** — everyone appears live on the map.
-4. The leader picks the destination (search 🔍); everyone gets the road route, turn-by-turn, ETA and distance.
-5. **SOS** / **Wait** (hold the button) alert every rider instantly with your location; chat, waypoints and weather (Open-Meteo) are shared too.
-6. **Try the demo** on the home page runs everything locally without an account.
+3. Friends open the link or type the code under **Join a Ride** — everyone appears live on the map. Recording starts automatically (Settings → Auto-record).
+4. The leader picks the destination (search, tap a place, or long-press the map); everyone gets the road route, voice turn-by-turn, ETA and an F1-style "gap to leader".
+5. **SOS** / **Wait** (hold the button) alert every rider instantly with your location.
+6. Tap **Finish** → you get a shareable ride card (route coloured by speed + stats), a **timing tower** with sector times (purple = fastest of the group), and **Ride Wrapped** award cards (🐇 Rabbit, 🐢 Tortoise, 💜 Purple Patch, ✋ Wait-for-me King…) — each shareable to WhatsApp/Instagram, or skip.
+7. **Your rides** keeps every ride (on the phone, and in the cloud when signed in).
+
+### Reliability built in
+- Ride track saved on the phone every few points — a crash, closed tab or dead battery never loses the ride; reopening resumes it.
+- No signal? GPS points queue on the phone and upload when the network returns (status pill shows Offline / Syncing).
+- Screen stays on while riding (browsers pause GPS when the phone locks).
+- Backup routing server, 12 s timeouts, stale-response guard, error screen instead of a blank page.
+- Installable app (PWA) with offline app shell and cached map tiles for places you've already seen.
+
+### Tests
+```sh
+npm test   # ride stats, F1 sectors (incl. out-and-back), route snapping, voice prompts
+```
 
 ### 4. Run the App
 ```bash

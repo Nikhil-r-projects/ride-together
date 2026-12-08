@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { spokenInstruction, type RouteProgress } from "@/lib/navigation";
-
-const STORAGE_KEY = "ride-together:voice";
+import { useSettings } from "@/lib/settings";
 
 /** Spoken turn-by-turn prompts using the browser's built-in speech (free, works offline on most phones). */
 export function useVoiceGuidance(progress: RouteProgress | null, routeId: string | null) {
   const supported = typeof window !== "undefined" && "speechSynthesis" in window;
-  const [enabled, setEnabled] = useState(() => {
-    try { return localStorage.getItem(STORAGE_KEY) !== "off"; } catch { return true; }
-  });
+  const { settings, set } = useSettings();
+  const enabled = settings.voice;
   const spoken = useRef(new Set<string>());
 
   const speak = useCallback((text: string, force = false) => {
@@ -23,13 +21,9 @@ export function useVoiceGuidance(progress: RouteProgress | null, routeId: string
   }, [enabled, supported]);
 
   const toggle = useCallback(() => {
-    setEnabled(v => {
-      const next = !v;
-      try { localStorage.setItem(STORAGE_KEY, next ? "on" : "off"); } catch { /* ignore */ }
-      if (!next && supported) window.speechSynthesis.cancel();
-      return next;
-    });
-  }, [supported]);
+    if (enabled && supported) window.speechSynthesis.cancel();
+    set({ voice: !enabled });
+  }, [enabled, supported, set]);
 
   // new route → forget what we've said
   useEffect(() => { spoken.current.clear(); }, [routeId]);

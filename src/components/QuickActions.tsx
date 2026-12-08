@@ -3,7 +3,8 @@ import { cn } from "@/lib/utils";
 import { 
   Fuel, 
   Coffee, 
-  Camera, 
+  CircleDot,
+  Square, 
   Share2, 
   Navigation2,
   Plus,
@@ -13,7 +14,9 @@ import {
 interface QuickActionsProps {
   onFindGas: () => void;
   onFindRest: () => void;
+  /** start / finish recording the ride */
   onTakePhoto: () => void;
+  recording?: boolean;
   onShareLocation: () => void;
   onAddWaypoint: () => void;
   onNavigate: () => void;
@@ -24,6 +27,7 @@ export function QuickActions({
   onFindGas,
   onFindRest,
   onTakePhoto,
+  recording = false,
   onShareLocation,
   onAddWaypoint,
   onNavigate,
@@ -48,8 +52,8 @@ export function QuickActions({
         onClick={onFindRest}
       />
       <QuickActionButton
-        icon={<Camera className="w-4 h-4" />}
-        label="Photo"
+        icon={recording ? <Square className="w-4 h-4" /> : <CircleDot className="w-4 h-4" />}
+        label={recording ? "Finish" : "Record"}
         onClick={onTakePhoto}
       />
       <QuickActionButton
