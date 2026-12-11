@@ -611,7 +611,7 @@ export function LiveMap({
       <div ref={containerRef} className="absolute inset-0 rt-map" />
 
       {/* Left control column (keeps clear of the speed/turn cards at the top) */}
-      <div className="absolute top-24 left-2 sm:left-3 z-[5] flex flex-col gap-2">
+      <div className="absolute top-[116px] left-2 sm:left-3 z-[5] flex flex-col gap-2">
         {/* Compass: needle points to real north; tap to reset */}
         <button onClick={handleCompass} className={btn} aria-label={`Compass, map rotated ${Math.round(bearing)} degrees. Tap to face north`}>
           <svg width="22" height="22" viewBox="0 0 24 24" style={{ transform: `rotate(${-bearing}deg)`, transition: "transform 120ms linear" }}>
@@ -685,9 +685,11 @@ export function LiveMap({
       {!followMode && userLoc && (
         <button
           onClick={handleLocate}
-          className="absolute bottom-16 left-1/2 -translate-x-1/2 z-[5] glass-card px-4 py-2 flex items-center gap-2 text-sm font-medium text-blue-500 shadow-lg active:scale-95 transition-transform"
+          aria-label="Re-centre on me"
+          className="absolute bottom-[92px] right-2 sm:right-3 z-[5] w-12 h-12 rounded-full bg-blue-500 text-white flex flex-col items-center justify-center shadow-lg active:scale-95 transition-transform"
         >
-          <Crosshair className="w-4 h-4" /> Re-centre
+          <Crosshair className="w-5 h-5" />
+          <span className="text-[8px] font-bold leading-none mt-0.5">CENTRE</span>
         </button>
       )}
 

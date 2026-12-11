@@ -39,7 +39,7 @@ import { useWeather } from "@/hooks/useWeather";
 import { useGroupMessages, type ChatMessage } from "@/hooks/useGroupMessages";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
-import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag, TriangleAlert, Crown } from "lucide-react";
+import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag, TriangleAlert, Crown, Search } from "lucide-react";
 import type { Group, NavigationPoint, Waypoint } from "@/types";
 
 // Create mock data dynamically based on user's actual location
@@ -136,8 +136,11 @@ function SessionContent() {
     [followLeader, followLat, followLng, leaderRider?.name]
   );
 
-  // Priority: following the leader → your own pick → the group destination
-  const destination = followDest ?? localDestination ?? activeGroup.destination;
+  // Following the leader: go where the leader is going (their destination), or to the leader
+  // if they haven't set one. Otherwise: your own pick → the group destination.
+  const destination = followLeader
+    ? (activeGroup.destination ?? followDest)
+    : (localDestination ?? activeGroup.destination);
   const waypoints = isLive ? activeGroup.waypoints || [] : localWaypoints;
 
   // ---- Routing (OSRM, free) -------------------------------------------------
@@ -762,6 +765,9 @@ function SessionContent() {
 
         {/* Side buttons - repositioned for mobile */}
         <div className="absolute bottom-40 sm:bottom-32 right-2 sm:right-3 flex flex-col gap-1.5 sm:gap-2 z-10">
+          <button onClick={() => setShowNavSearch(true)} aria-label="Search a destination" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
+            <Search className="w-4 h-4 sm:w-5 sm:h-5" />
+          </button>
           <button onClick={() => setShowHazard(true)} aria-label="Report a hazard" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-warning text-warning-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
             <TriangleAlert className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -785,6 +791,10 @@ function SessionContent() {
             </button>
           )}
           <AlertButton type="wait" onAlert={() => sendAlert('wait_for_me')} size="sm" />
+        </div>
+
+        {/* SOS — bottom centre, in thumb reach */}
+        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-10">
           <AlertButton type="sos" onAlert={() => sendAlert('sos')} size="sm" />
         </div>
 
