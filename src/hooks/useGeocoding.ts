@@ -62,11 +62,9 @@ export function useGeocoding() {
 
     const photon = async (): Promise<GeocodingResult[]> => {
       const params = new URLSearchParams({ q, limit: '10', lang: 'en' });
-      if (userLocation) {
-        params.set('lat', String(userLocation.lat));
-        params.set('lon', String(userLocation.lng));
-        params.set('location_bias_scale', '0.3');
-      }
+      params.set('lat', String(userLocation?.lat ?? 15.3));
+      params.set('lon', String(userLocation?.lng ?? 77.0));
+      params.set('location_bias_scale', userLocation ? '0.3' : '0.1');
       const res = await fetch(`https://photon.komoot.io/api/?${params}`);
       if (!res.ok) throw new Error('photon');
       const data = await res.json() as { features: { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> }[] };
@@ -84,12 +82,12 @@ export function useGeocoding() {
       });
     };
 
-    const nominatim = async (text: string = q): Promise<GeocodingResult[]> => {
-      const params = new URLSearchParams({ q: text, format: 'json', addressdetails: '1', limit: '8' });
-      if (userLocation) {
-        params.set('viewbox', `${userLocation.lng - 1},${userLocation.lat + 1},${userLocation.lng + 1},${userLocation.lat - 1}`);
-        params.set('bounded', '0');
-      }
+    // Without GPS, lean towards India (where the crew rides) instead of the whole world
+    const bias = userLocation
+      ? `${userLocation.lng - 1},${userLocation.lat + 1},${userLocation.lng + 1},${userLocation.lat - 1}`
+      : '68,37,97,6';
+    const nominatim = async (text: string = q, bounded = false): Promise<GeocodingResult[]> => {
+      const params = new URLSearchParams({ q: text, format: 'json', addressdetails: '1', limit: '8', viewbox: bias, bounded: bounded ? '1' : '0' });
       const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, { headers: { Accept: 'application/json' } });
       if (!res.ok) throw new Error('nominatim');
       return (await res.json() as NominatimItem[]).map(item => ({
@@ -109,7 +107,8 @@ export function useGeocoding() {
     if (all.length === 0) {
       const longest = q.split(/\s+/).filter(w => w.length >= 4).sort((a, b) => b.length - a.length)[0];
       if (longest && longest.toLowerCase() !== q.toLowerCase()) {
-        try { all.push(...await nominatim(longest)); } catch { /* ignore */ }
+        // only places in your area (or India) — a lone word matches too much worldwide
+        try { all.push(...await nominatim(longest, true)); } catch { /* ignore */ }
       }
     }
 
@@ -125,7 +124,11 @@ export function useGeocoding() {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const score = (r: GeocodingResult) => {
       const n = r.name.toLowerCase();
-      let sc = words.every(w => n.includes(w)) ? 0 : words.some(w => n.includes(w)) ? 1 : 2;
+      // a word counts if it appears, or if a name word starts like it ("hils" ~ "hills")
+      const tokens = n.split(/[^a-z0-9]+/);
+      const hit = (w: string) => n.includes(w) || tokens.some(t => t.length >= 3 && w.length >= 3 && t.startsWith(w.slice(0, 3)));
+      const hits = words.filter(hit).length;
+      let sc = hits === words.length ? 0 : hits > 0 ? 1 - hits / words.length / 2 : 2;
       if (userLocation) {
         const km = calculateDistance(userLocation.lat, userLocation.lng, r.lat, r.lng);
         sc += km < 300 ? km / 1000 : 3 + km / 100000;
