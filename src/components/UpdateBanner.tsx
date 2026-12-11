@@ -1,0 +1,31 @@
+import { useState } from "react";
+import { RefreshCw, X } from "lucide-react";
+import { useAppUpdate } from "@/lib/appUpdate";
+
+/** Small floating banner when a new version of the app has been deployed. */
+export function UpdateBanner() {
+  const { updateReady, applyUpdate } = useAppUpdate();
+  const [dismissed, setDismissed] = useState(false);
+  if (!updateReady || dismissed) return null;
+
+  let riding = false;
+  try { riding = !!localStorage.getItem("ride-together:active-ride"); } catch { /* ignore */ }
+
+  return (
+    <div className="fixed top-[max(8px,env(safe-area-inset-top))] inset-x-0 z-[80] flex justify-center px-3 pointer-events-none">
+      <div className="pointer-events-auto glass-card border border-primary/40 shadow-2xl px-3 py-2 flex items-center gap-3 max-w-sm w-full animate-slide-up" role="status">
+        <RefreshCw className="w-4 h-4 text-primary shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold">New version available</p>
+          <p className="text-[11px] text-muted-foreground">{riding ? "Your ride recording is kept." : "Takes a second."}</p>
+        </div>
+        <button onClick={applyUpdate} className="h-8 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-bold shrink-0">
+          Update
+        </button>
+        <button onClick={() => setDismissed(true)} aria-label="Later" className="text-muted-foreground shrink-0">
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+}

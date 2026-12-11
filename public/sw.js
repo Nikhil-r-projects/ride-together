@@ -1,6 +1,6 @@
 /* Ride Together service worker — app shell offline + map tile cache.
    Live data (Supabase, routing, search, weather) is never cached. */
-const VERSION = "rt-v1";
+const VERSION = "rt-v2";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const TILES = `${VERSION}-tiles`;
@@ -43,6 +43,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
 
   if (NEVER_CACHE.some((h) => url.hostname.includes(h))) return; // live data: network only
+  if (url.pathname === "/version.json") return; // update check must always hit the network
 
   // App pages: network first, fall back to the cached shell when offline
   if (req.mode === "navigate") {

@@ -92,7 +92,7 @@ const Index = () => {
       <div className="flex-1 flex flex-col items-center justify-center px-6 py-12">
         {/* Logo */}
         <div className="mb-8 animate-scale-in">
-          <img src="/icon-192.png" alt="" width={96} height={96} className="w-24 h-24 rounded-2xl shadow-[0_0_40px_hsl(25,95%,53%,0.3)]" />
+          <img src="/logo.svg" alt="Ride Together" width={96} height={96} className="w-24 h-24 drop-shadow-[0_0_30px_hsl(25,95%,53%,0.35)]" />
         </div>
 
         {/* Title */}

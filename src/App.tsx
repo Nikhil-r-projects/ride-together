@@ -7,6 +7,7 @@ import Index from "./pages/Index";
 import Session from "./pages/Session";
 import NotFound from "./pages/NotFound";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { UpdateBanner } from "./components/UpdateBanner";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 2, refetchOnWindowFocus: false } },
@@ -16,6 +17,7 @@ const App = () => (
   <ErrorBoundary>
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
+      <UpdateBanner />
       <Toaster />
       <Sonner />
       <BrowserRouter>
