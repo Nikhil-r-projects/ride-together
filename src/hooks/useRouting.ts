@@ -133,7 +133,7 @@ function buildInstruction(step: any): string {
     case 'depart':
       return road ? `Head ${bearingWord(step.maneuver.bearing_after)} on ${road}` : `Head ${bearingWord(step.maneuver.bearing_after)}`;
     case 'arrive':
-      return 'You have arrived at your destination';
+      return 'Destination ahead';
     case 'turn':
     case 'end of road':
       if (modifier === 'uturn') return `Make a U-turn${onto}`;
