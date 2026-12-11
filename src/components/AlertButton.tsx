@@ -15,15 +15,23 @@ export function AlertButton({ type, onAlert, className, size = 'md' }: AlertButt
   const [holdProgress, setHoldProgress] = useState(0);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const handleStart = () => {
+  const [hint, setHint] = useState(false);
+  const progressRef = useRef(0);
+
+  const handleStart = (e?: React.PointerEvent) => {
     if (type === 'sos') {
+      if (intervalRef.current) return; // already holding
+      try { e?.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       setIsPressed(true);
-      let progress = 0;
+      setHint(false);
+      progressRef.current = 0;
       intervalRef.current = setInterval(() => {
-        progress += 4;
-        setHoldProgress(progress);
-        if (progress >= 100) {
+        progressRef.current += 4;
+        setHoldProgress(progressRef.current);
+        if (progressRef.current >= 100) {
           if (intervalRef.current) clearInterval(intervalRef.current);
+          intervalRef.current = null;
+          navigator.vibrate?.(200);
           onAlert();
           setIsPressed(false);
           setHoldProgress(0);
@@ -37,6 +45,12 @@ export function AlertButton({ type, onAlert, className, size = 'md' }: AlertButt
   const handleEnd = () => {
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
+      intervalRef.current = null;
+      // released early: explain that SOS needs a hold (stops accidental alerts)
+      if (progressRef.current < 100) {
+        setHint(true);
+        setTimeout(() => setHint(false), 1800);
+      }
     }
     setIsPressed(false);
     setHoldProgress(0);
@@ -64,11 +78,12 @@ export function AlertButton({ type, onAlert, className, size = 'md' }: AlertButt
     return (
       <div className={cn("relative flex flex-col items-center", className)}>
         <button
-          onMouseDown={handleStart}
-          onMouseUp={handleEnd}
-          onMouseLeave={handleEnd}
-          onTouchStart={handleStart}
-          onTouchEnd={handleEnd}
+          onPointerDown={handleStart}
+          onPointerUp={handleEnd}
+          onPointerCancel={handleEnd}
+          onContextMenu={(e) => e.preventDefault()}
+          aria-label="SOS — hold for 1 second"
+          style={{ touchAction: 'none' }}
           className={cn(
             "relative rounded-full flex items-center justify-center transition-all duration-200",
             "bg-gradient-to-br from-destructive to-red-700",
@@ -112,7 +127,7 @@ export function AlertButton({ type, onAlert, className, size = 'md' }: AlertButt
           )}
         </button>
         <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-2">
-          {isPressed ? 'Hold...' : 'SOS'}
+          {isPressed ? 'Hold…' : hint ? 'Hold 1s' : 'SOS'}
         </span>
       </div>
     );

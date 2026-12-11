@@ -122,7 +122,7 @@ export function GroupChat({
           <div>
             <h2 className="font-display font-semibold">{groupName}</h2>
             <p className="text-xs text-muted-foreground">
-              {onlineRiders.length} riders online
+              {onlineRiders.length} {onlineRiders.length === 1 ? "rider" : "riders"} online
             </p>
           </div>
         </div>
@@ -253,7 +253,7 @@ function MessageBubble({
   if (message.type === 'system') {
     return (
       <div className="text-center">
-        <span className="text-xs text-muted-foreground bg-secondary/50 px-3 py-1 rounded-full">
+        <span className="inline-block max-w-[85%] text-xs text-muted-foreground bg-secondary/50 px-3 py-1.5 rounded-xl">
           {message.content}
         </span>
       </div>
