@@ -18,9 +18,19 @@ android {
         resValue "string", "app_name", "Ride Together"
         resValue "string", "asset_statements", """[{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "web", "site": "https://${siteHost}" } }]"""
     }
+    // A fixed debug key (like React Native ships) so every build has the same signature:
+    // updates install over the old app, and the site's assetlinks.json can verify it,
+    // which makes the app open full-screen with no browser bar.
+    signingConfigs {
+        debug {
+            storeFile file("debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
     buildTypes {
-        // Signed with the build machine's debug key — fine for sharing with friends (no Play Store).
-        debug { minifyEnabled false }
+        debug { minifyEnabled false; signingConfig signingConfigs.debug }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
