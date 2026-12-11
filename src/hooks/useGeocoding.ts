@@ -1,5 +1,20 @@
 import { useState, useCallback } from 'react';
 
+interface NominatimItem {
+  lat: string;
+  lon: string;
+  name?: string;
+  display_name: string;
+  type?: string;
+  class?: string;
+}
+
+interface OverpassElement {
+  lat: number;
+  lon: number;
+  tags?: { name?: string };
+}
+
 interface GeocodingResult {
   lat: number;
   lng: number;
@@ -60,7 +75,7 @@ export function useGeocoding() {
 
       const data = await response.json();
 
-      const results: GeocodingResult[] = data.map((item: any) => ({
+      const results: GeocodingResult[] = (data as NominatimItem[]).map((item) => ({
         lat: parseFloat(item.lat),
         lng: parseFloat(item.lon),
         name: item.name || item.display_name.split(',')[0],
@@ -172,7 +187,7 @@ export function useGeocoding() {
 
       const data = await response.json();
 
-      const results: GeocodingResult[] = data.elements.map((item: any) => {
+      const results: GeocodingResult[] = (data.elements as OverpassElement[]).map((item) => {
         const distance = calculateDistance(
           userLocation.lat,
           userLocation.lng,

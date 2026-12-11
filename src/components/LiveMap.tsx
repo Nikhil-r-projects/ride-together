@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import maplibregl, { type StyleSpecification, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import type * as GeoJSON from "geojson";
 import { cn } from "@/lib/utils";
 import { Layers, Users, Plus, Minus, LocateFixed, Locate, Navigation2, Box, Route as RouteIcon, X, Crosshair } from "lucide-react";
 import type { Rider, Waypoint } from "@/types";

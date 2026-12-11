@@ -8,6 +8,15 @@ import { useRealtimeLocation } from './useRealtimeLocation';
 import { useLocationBroadcast } from './useLocationBroadcast';
 import type { Rider, Group, Waypoint } from '@/types';
 
+interface RiderRow {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  is_online: boolean | null;
+  battery_level: number | null;
+}
+
 interface GroupMembership {
   id: string;
   group_id: string;
@@ -194,7 +203,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
       const ridersMap = new Map<string, Rider>();
       if (membersData) {
         for (const member of membersData) {
-          const rider = member.riders as any;
+          const rider = member.riders as unknown as RiderRow;
           
           // Get latest GPS data for this member
           const { data: latestGps } = await supabase

@@ -69,7 +69,17 @@ export function useRealtimeLocation({
             .single();
 
           if (!error && data && onLocationUpdate) {
-            const membership = data.group_memberships as any;
+            const membership = data.group_memberships as unknown as {
+              group_id: string;
+              riders: {
+                id: string;
+                username: string;
+                display_name: string | null;
+                avatar_url: string | null;
+                is_online: boolean | null;
+                battery_level: number | null;
+              };
+            };
             const rider = membership.riders;
             
             // Only process if this is for our group

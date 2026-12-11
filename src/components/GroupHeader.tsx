@@ -29,7 +29,7 @@ export function GroupHeader({
     )}>
       {/* Back button */}
       {onBack && (
-        <Button variant="ghost" size="icon" onClick={onBack} className="shrink-0">
+        <Button variant="ghost" size="icon" onClick={onBack} className="shrink-0" aria-label="Back to home">
           <ChevronLeft className="w-5 h-5" />
         </Button>
       )}
@@ -72,15 +72,15 @@ export function GroupHeader({
       {/* Actions */}
       <div className="flex items-center gap-1 shrink-0">
         {onNotifications && (
-          <Button variant="ghost" size="icon" onClick={onNotifications} className="relative">
+          <Button variant="ghost" size="icon" onClick={onNotifications} className="relative" aria-label="Notifications">
             <Bell className="w-4 h-4" />
             <span className="absolute top-1 right-1 w-2 h-2 bg-destructive rounded-full" />
           </Button>
         )}
-        <Button variant="ghost" size="icon" onClick={onShareCode}>
+        <Button variant="ghost" size="icon" onClick={onShareCode} aria-label="Share ride code">
           <Share2 className="w-4 h-4" />
         </Button>
-        <Button variant="ghost" size="icon" onClick={onSettings}>
+        <Button variant="ghost" size="icon" onClick={onSettings} aria-label="Settings">
           <MoreVertical className="w-4 h-4" />
         </Button>
       </div>

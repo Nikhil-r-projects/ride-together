@@ -123,7 +123,7 @@ export function NavigationSearch({
         searchNearbyPlaces('hospital', userLocation, 20)
       ]);
 
-      const mapResults = (results: any[]): NavigationPoint[] => 
+      const mapResults = (results: { lat: number; lng: number; name: string }[]): NavigationPoint[] => 
         results.slice(0, 3).map(r => ({
           lat: r.lat,
           lng: r.lng,

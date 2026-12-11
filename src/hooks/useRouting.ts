@@ -79,8 +79,8 @@ export function useRouting() {
         distance: osrmRoute.distance,
         duration: osrmRoute.duration,
         geometry: osrmRoute.geometry.coordinates.map((coord: [number, number]) => [coord[1], coord[0]]),
-        steps: osrmRoute.legs.flatMap((leg: any) => 
-          leg.steps.map((step: any) => ({
+        steps: osrmRoute.legs.flatMap((leg: { steps: OsrmStep[] }) => 
+          leg.steps.map((step: OsrmStep) => ({
             instruction: buildInstruction(step),
             distance: step.distance,
             duration: step.duration,
@@ -119,6 +119,8 @@ export function useRouting() {
     clearRoute
   };
 }
+
+type OsrmStep = Parameters<typeof buildInstruction>[0];
 
 // OSRM gives no text, only manoeuvre type/modifier + road name — build a Google-style sentence
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -238,11 +238,8 @@ export function useGeolocation(enableHighAccuracy = true) {
     };
 
     // Chrome/Android fires an absolute (north-referenced) variant
-    if ('ondeviceorientationabsolute' in window) {
-      window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
-    } else {
-      window.addEventListener('deviceorientation', handler as EventListener, true);
-    }
+    const orientationEvent = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+    window.addEventListener(orientationEvent, handler as EventListener, true);
   }, [combine]);
 
   useEffect(() => {
