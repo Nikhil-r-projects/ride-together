@@ -48,8 +48,8 @@ export async function joinGroup(code: string, riderName?: string) {
   const { data, error } = await supabase.rpc("join_group_by_code", {
     group_code: code.trim().toUpperCase(),
   });
-  if (error || !data) {
-    throw new Error(error?.message?.includes("Group not found") ? "No active ride with that code" : error?.message || "Could not join ride");
-  }
+  if (error) throw new Error(error.message || "Could not join ride");
+  // the server returns null for a wrong code (and counts it toward the brute-force limit)
+  if (!data) throw new Error("No active ride with that code");
   return { groupId: data as string };
 }
