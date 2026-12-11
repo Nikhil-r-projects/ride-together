@@ -56,3 +56,20 @@ export class ErrorBoundary extends Component<Props, State> {
     );
   }
 }
+
+/** Contains a crash to one part of the screen (e.g. the map) so SOS, chat and tracking keep working. */
+export class SectionBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, State> {
+  state: State = { error: null };
+
+  static getDerivedStateFromError(error: Error): State {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("Section crashed:", error);
+  }
+
+  render() {
+    return this.state.error ? this.props.fallback : this.props.children;
+  }
+}

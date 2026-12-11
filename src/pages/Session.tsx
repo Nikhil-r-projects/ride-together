@@ -13,6 +13,9 @@ import { WeatherWidget } from "@/components/WeatherWidget";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { GroupChat } from "@/components/GroupChat";
 import { RideSummary } from "@/components/RideSummary";
+import { SectionBoundary } from "@/components/ErrorBoundary";
+import { CrewPanel } from "@/components/CrewPanel";
+import { HazardSheet, hazardEmoji } from "@/components/HazardSheet";
 import { WaypointManager } from "@/components/WaypointManager";
 import { RideHistory } from "@/components/RideHistory";
 import { TurnByTurn, TurnByTurnCompact } from "@/components/TurnByTurn";
@@ -20,7 +23,7 @@ import type { PickedPlace } from "@/components/LiveMap";
 import { useVoiceGuidance } from "@/hooks/useVoiceGuidance";
 import { useRideRecorder, loadPendingRide, clearPendingRide, type FinishedRecording } from "@/hooks/useRideRecorder";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { useSettings } from "@/lib/settings";
+import { useSettings, getSettings as getSettingsSnapshot } from "@/lib/settings";
 import { alertFeedback, unlockAudio } from "@/lib/alerts";
 import { buildSummary, saveRide, renameRide, fetchGroupTracks, fetchGroupEvents, type RideSummaryData } from "@/lib/ridesApi";
 import { formatDuration as formatClock } from "@/lib/rideTrack";
@@ -33,7 +36,7 @@ import { useWeather } from "@/hooks/useWeather";
 import { useGroupMessages, type ChatMessage } from "@/hooks/useGroupMessages";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
-import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag } from "lucide-react";
+import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag, TriangleAlert, Crown } from "lucide-react";
 import type { Group, NavigationPoint, Waypoint } from "@/types";
 
 // Create mock data dynamically based on user's actual location
@@ -87,7 +90,11 @@ function SessionContent() {
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const recorder = useRideRecorder();
+  const recorderStatusRef = useRef(recorder.status);
+  recorderStatusRef.current = recorder.status;
   const [summary, setSummary] = useState<RideSummaryData | null>(null);
+  const [showCrew, setShowCrew] = useState(false);
+  const [showHazard, setShowHazard] = useState(false);
   const [freshSummary, setFreshSummary] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const wakeLock = useWakeLock(settings.keepScreenOn);
@@ -232,13 +239,30 @@ function SessionContent() {
 
   // ---- Chat + alerts -------------------------------------------------------
   const handleIncomingAlert = useCallback((msg: ChatMessage) => {
-    const isSos = msg.type === 'sos';
-    toast({
-      title: isSos ? `🚨 SOS from ${msg.senderName}` : `✋ ${msg.senderName} asked the group to wait`,
-      description: msg.lat != null && msg.lng != null ? `${msg.content} · tap the chat to see their location` : msg.content,
-      variant: isSos ? "destructive" : "default",
-    });
-    alertFeedback(isSos ? 'sos' : 'wait');
+    if (msg.type === 'sos' || msg.type === 'wait_for_me') {
+      const isSos = msg.type === 'sos';
+      toast({
+        title: isSos ? `🚨 SOS from ${msg.senderName}` : `✋ ${msg.senderName} asked the group to wait`,
+        description: msg.lat != null && msg.lng != null ? `${msg.content} · tap the chat to see their location` : msg.content,
+        variant: isSos ? "destructive" : "default",
+      });
+      alertFeedback(isSos ? 'sos' : 'wait');
+      voice.speak(isSos ? `Emergency. ${msg.senderName} needs help.` : `${msg.senderName} asked the group to wait.`, true);
+    } else if (msg.type === 'command') {
+      toast({ title: `📣 ${msg.senderName}`, description: msg.content });
+      alertFeedback('wait');
+      voice.speak(`${msg.senderName} says: ${msg.content}`, true);
+    } else if (msg.type === 'hazard') {
+      toast({ title: `${hazardEmoji(msg.content)} ${msg.content} reported`, description: `by ${msg.senderName} — pinned on your map` });
+      alertFeedback('message');
+      voice.speak(`${msg.content} reported ahead by ${msg.senderName}.`, true, true);
+    } else if (msg.type === 'text' || msg.type === 'location') {
+      alertFeedback('message');
+      if (getSettingsSnapshot().readAloud && recorderStatusRef.current !== 'idle') {
+        voice.speak(`${msg.senderName} says: ${msg.type === 'location' ? 'shared a location' : msg.content}`, true, true);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toast]);
 
   const { messages, send, unread, markRead } = useGroupMessages({
@@ -480,6 +504,36 @@ function SessionContent() {
 
   const recording = recorder.status !== 'idle';
 
+  // Hazards reported in the last 3 hours, pinned on the map
+  const hazards = useMemo(() => messages
+    .filter(m => m.type === 'hazard' && m.lat != null && m.lng != null && Date.now() - m.timestamp < 3 * 3600 * 1000)
+    .map(m => ({ id: m.id, lat: m.lat!, lng: m.lng!, label: m.content, emoji: hazardEmoji(m.content), by: m.senderName, at: m.timestamp })),
+  [messages]);
+
+  const reportHazard = async (label: string) => {
+    setShowHazard(false);
+    if (!userPos) { toast({ title: "Waiting for GPS", description: "Try again in a moment." }); return; }
+    if (!isLive) { toast({ title: `${hazardEmoji(label)} ${label} (demo)`, description: "Join a ride to warn real riders." }); return; }
+    try {
+      await send(label, 'hazard', userPos);
+      toast({ title: `${hazardEmoji(label)} Group warned`, description: `${label} pinned at your location` });
+    } catch (err) {
+      toast({ title: "Couldn't send", description: (err as Error).message, variant: "destructive" });
+    }
+  };
+
+  const sendCommand = async (text: string, withLocation?: boolean) => {
+    if (!isLive) { toast({ title: "Demo", description: "Start a ride to message real riders." }); return; }
+    try {
+      await send(text, 'command', withLocation ? userPos : null);
+      if (withLocation && userPos) {
+        await addWaypoint({ name: "Regroup", lat: userPos.lat, lng: userPos.lng, type: "rest" }).catch(() => {});
+      }
+    } catch (err) {
+      toast({ title: "Couldn't send", description: (err as Error).message, variant: "destructive" });
+    }
+  };
+
   const openChat = () => { setShowChat(true); markRead(); };
   const goHome = () => navigate("/");
 
@@ -516,6 +570,17 @@ function SessionContent() {
       <GroupHeader group={activeGroup} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={goHome} />
 
       <div className="flex-1 relative overflow-hidden">
+        <SectionBoundary
+          fallback={
+            <div className="absolute inset-0 flex items-center justify-center p-6">
+              <div className="glass-card p-4 max-w-xs text-center text-sm space-y-2">
+                <p className="font-semibold">The map hit a problem</p>
+                <p className="text-xs text-muted-foreground">Tracking, chat and SOS still work.</p>
+                <button onClick={() => window.location.reload()} className="text-primary text-sm font-semibold">Reload map</button>
+              </div>
+            </div>
+          }
+        >
         <LiveMap 
           riders={activeRiders} 
           currentUserId={currentUserId} 
@@ -532,7 +597,9 @@ function SessionContent() {
           onPickPlace={setSelectedPlace}
           selectedPlace={selectedPlace}
           onUserGesture={enableCompass}
+          hazards={hazards}
         />
+        </SectionBoundary>
 
         {/* Location error overlay */}
         {hasLocationError && (
@@ -616,6 +683,12 @@ function SessionContent() {
 
         {/* Side buttons - repositioned for mobile */}
         <div className="absolute bottom-40 sm:bottom-32 right-2 sm:right-3 flex flex-col gap-1.5 sm:gap-2 z-10">
+          <button onClick={() => setShowHazard(true)} aria-label="Report a hazard" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-warning text-warning-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
+            <TriangleAlert className="w-4 h-4 sm:w-5 sm:h-5" />
+          </button>
+          <button onClick={() => setShowCrew(true)} aria-label="Crew dashboard" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
+            {isLeader ? <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-primary" /> : <Users className="w-4 h-4 sm:w-5 sm:h-5" />}
+          </button>
           <button onClick={openChat} aria-label="Group chat" className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
             <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" />
             {unread > 0 && (
@@ -693,7 +766,7 @@ function SessionContent() {
         {hud.quickActions && <QuickActions onNavigate={() => setShowNavSearch(true)} onFindGas={() => findNearby("petrol pump")} onFindRest={() => findNearby("restaurant cafe rest stop")} onTakePhoto={() => (recording ? stopRecording() : startRecording())} recording={recording} onShareLocation={handleShareLocation} onAddWaypoint={() => setShowWaypoints(true)} className="px-2 sm:px-3 py-2 bg-background/90 backdrop-blur" />}
 
         <div className="absolute -top-12 sm:-top-10 left-1/2 -translate-x-1/2 flex gap-1.5 sm:gap-2 z-10">
-          <button onClick={() => setShowRiderList(!showRiderList)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm active:scale-95 transition-transform touch-manipulation">
+          <button onClick={() => setShowCrew(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm active:scale-95 transition-transform touch-manipulation">
             <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span>{ridersOnline}/{activeRiders.length}</span>
             {showRiderList ? <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
@@ -734,6 +807,20 @@ function SessionContent() {
         onClose={() => setShowWaypoints(false)} 
       />}
       {showHistory && <RideHistory onClose={() => setShowHistory(false)} />}
+      {showHazard && <HazardSheet onReport={reportHazard} onClose={() => setShowHazard(false)} />}
+      {showCrew && (
+        <CrewPanel
+          riders={activeRiders}
+          currentUserId={currentUserId}
+          isLeader={isLive ? isLeader : true}
+          isLive={isLive}
+          groupName={activeGroup.name}
+          groupCode={activeGroup.code}
+          destination={destination}
+          onCommand={sendCommand}
+          onClose={() => setShowCrew(false)}
+        />
+      )}
       {finishing && (
         <div className="fixed inset-0 z-[65] bg-background/90 backdrop-blur flex flex-col items-center justify-center gap-3">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />

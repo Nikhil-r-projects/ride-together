@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Rider } from "@/types";
 
-export type MessageType = "text" | "location" | "system" | "sos" | "wait_for_me";
+export type MessageType = "text" | "location" | "system" | "sos" | "wait_for_me" | "hazard" | "command";
 
 export interface ChatMessage {
   id: string;
@@ -20,7 +20,7 @@ interface Options {
   currentRiderId: string | null;
   riders: Rider[];
   enabled: boolean;
-  /** called for alerts (SOS / wait) sent by *other* riders */
+  /** called for every new message sent by *another* rider (alerts, hazards, commands, chat) */
   onAlert?: (msg: ChatMessage) => void;
 }
 
@@ -80,7 +80,7 @@ export function useGroupMessages({ groupId, currentRiderId, riders, enabled, onA
           setMessages(prev => (prev.some(p => p.id === msg.id) ? prev : [...prev, msg]));
           if (msg.senderId !== currentRiderId) {
             setUnread(n => n + 1);
-            if (msg.type === "sos" || msg.type === "wait_for_me") onAlertRef.current?.(msg);
+            onAlertRef.current?.(msg);
           }
         }
       )

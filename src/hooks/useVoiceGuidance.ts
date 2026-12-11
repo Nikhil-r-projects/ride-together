@@ -9,10 +9,11 @@ export function useVoiceGuidance(progress: RouteProgress | null, routeId: string
   const enabled = settings.voice;
   const spoken = useRef(new Set<string>());
 
-  const speak = useCallback((text: string, force = false) => {
+  /** force: speak even if voice directions are off; queue: don't interrupt what's being said */
+  const speak = useCallback((text: string, force = false, queue = false) => {
     if (!supported || (!enabled && !force)) return;
     try {
-      window.speechSynthesis.cancel();
+      if (!queue) window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.rate = 1;
       u.lang = navigator.language || "en-IN";

@@ -10,7 +10,7 @@ interface Message {
   senderId: string;
   senderName: string;
   content: string;
-  type: 'text' | 'location' | 'image' | 'system' | 'sos' | 'wait_for_me';
+  type: 'text' | 'location' | 'image' | 'system' | 'sos' | 'wait_for_me' | 'hazard' | 'command';
   timestamp: number;
 }
 
@@ -228,6 +228,19 @@ function MessageBubble({
   isOwn: boolean;
   formatTime: (timestamp: number) => string;
 }) {
+  if (message.type === 'hazard' || message.type === 'command') {
+    const isCmd = message.type === 'command';
+    return (
+      <div className={cn(
+        "mx-auto max-w-[90%] text-center rounded-xl px-4 py-2 border",
+        isCmd ? "bg-primary/15 border-primary/40" : "bg-warning/15 border-warning/40"
+      )}>
+        <p className="text-sm font-semibold">{isCmd ? "📣 " : "⚠️ "}{message.senderName}: {message.content}</p>
+        <p className="text-[10px] opacity-70">{formatTime(message.timestamp)}</p>
+      </div>
+    );
+  }
+
   if (message.type === 'sos' || message.type === 'wait_for_me') {
     const isSos = message.type === 'sos';
     return (

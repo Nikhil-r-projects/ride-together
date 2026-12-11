@@ -4,7 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
   X, Gauge, Navigation, CloudSun, LayoutGrid, Zap, Users, Volume2, Sun, Battery, CircleDot,
-  Bell, Vibrate, Sparkles, Download, UserRound, Trash2, LogOut, RotateCcw, Shield, Smartphone,
+  Bell, Vibrate, Sparkles, MessageSquareText, Download, UserRound, Trash2, LogOut, RotateCcw, Shield, Smartphone,
 } from "lucide-react";
 import { useSettings, resetSettings, type RideSettings } from "@/lib/settings";
 import { useInstallPrompt, promptInstall } from "@/lib/pwa";
@@ -112,6 +112,9 @@ export function SettingsPanel({ onClose, className }: SettingsPanelProps) {
         <Section title="Riding">
           <Row icon={<Volume2 className="w-4 h-4" />} label="Voice directions" hint="Spoken turn-by-turn">
             <Switch checked={settings.voice} onCheckedChange={v => set({ voice: v })} />
+          </Row>
+          <Row icon={<MessageSquareText className="w-4 h-4" />} label="Read messages aloud" hint="Hear the group's chat without touching your phone">
+            <Switch checked={settings.readAloud} onCheckedChange={v => set({ readAloud: v })} />
           </Row>
           <Row icon={<Sun className="w-4 h-4" />} label="Keep screen on" hint="Needed for GPS to keep tracking">
             <Switch checked={settings.keepScreenOn} onCheckedChange={v => set({ keepScreenOn: v })} />

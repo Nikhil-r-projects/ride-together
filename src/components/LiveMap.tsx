@@ -35,6 +35,8 @@ interface LiveMapProps {
   selectedPlace?: PickedPlace | null;
   /** Called on the first locate/compass tap (lets iPhone ask for compass permission) */
   onUserGesture?: () => void;
+  /** Hazards reported by the group (pothole, police…) */
+  hazards?: { id: string; lat: number; lng: number; label: string; emoji: string; by: string; at: number }[];
 }
 
 type MapType = "standard" | "light" | "satellite" | "terrain";
@@ -130,6 +132,22 @@ function pinElement(color: string, inner = ""): HTMLDivElement {
 
 const WAYPOINT_COLORS: Record<string, string> = { fuel: "#2563eb", rest: "#16a34a", scenic: "#9333ea", custom: "#475569" };
 
+/** MapLibre needs WebGL. Some phones/browsers have it switched off (battery saver, old GPU, hardware acceleration off). */
+function hasWebGL(): boolean {
+  try {
+    const c = document.createElement("canvas");
+    return !!(c.getContext("webgl2") || c.getContext("webgl") || c.getContext("experimental-webgl"));
+  } catch {
+    return false;
+  }
+}
+
+function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const R = 6371, toRad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(toRad(b.lat - a.lat) / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(toRad(b.lng - a.lng) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
 // ---------------------------------------------------------------------------
 export function LiveMap({
   riders,
@@ -147,12 +165,14 @@ export function LiveMap({
   onPickPlace,
   selectedPlace = null,
   onUserGesture,
+  hazards = [],
 }: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const riderMarkers = useRef(new Map<string, maplibregl.Marker>());
   const staticMarkers = useRef<maplibregl.Marker[]>([]);
   const placeMarker = useRef<maplibregl.Marker | null>(null);
+  const hazardMarkers = useRef<maplibregl.Marker[]>([]);
   const centeredOnce = useRef(false);
 
   const [mapType, setMapType] = useState<MapType>("standard");
@@ -162,6 +182,7 @@ export function LiveMap({
   const [showLayers, setShowLayers] = useState(false);
   const [bearing, setBearing] = useState(0);
   const [styleVersion, setStyleVersion] = useState(0); // bumps on every style (re)load
+  const [mapFailed, setMapFailed] = useState(false);
 
   // keep latest callbacks/values for map event handlers
   const live = useRef({ followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation });
@@ -175,16 +196,24 @@ export function LiveMap({
   // ------------------------------------------------------------- create map
   useEffect(() => {
     if (!containerRef.current) return;
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: MAP_STYLES.standard.style,
-      center: INDIA_CENTER,
-      zoom: 4,
-      attributionControl: { compact: true },
-      maxPitch: 70,
-      dragRotate: true,
-      pitchWithRotate: true,
-    });
+    if (!hasWebGL()) { setMapFailed(true); return; }
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: MAP_STYLES.standard.style,
+        center: INDIA_CENTER,
+        zoom: 4,
+        attributionControl: { compact: true },
+        maxPitch: 70,
+        dragRotate: true,
+        pitchWithRotate: true,
+      });
+    } catch (err) {
+      console.error("Map failed to start", err);
+      setMapFailed(true);
+      return;
+    }
     mapRef.current = map;
     map.touchZoomRotate.enableRotation();
     map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 90 }), "bottom-left");
@@ -440,6 +469,25 @@ export function LiveMap({
     }
   }, [selectedPlace]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // --------------------------------------------------------------- hazards
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    hazardMarkers.current.forEach(m => m.remove());
+    hazardMarkers.current = hazards.map(h => {
+      const el = document.createElement("div");
+      el.className = "rt-hazard";
+      el.textContent = h.emoji;
+      const mins = Math.max(1, Math.round((Date.now() - h.at) / 60000));
+      return new maplibregl.Marker({ element: el, anchor: "bottom" })
+        .setLngLat([h.lng, h.lat])
+        .setPopup(new maplibregl.Popup({ offset: 20, closeButton: false }).setHTML(
+          `<div class="rt-popup"><strong>${esc(h.label)}</strong><br/>reported by ${esc(h.by)} · ${mins} min ago</div>`
+        ))
+        .addTo(map);
+    });
+  }, [hazards, styleVersion]);
+
   // ---------------------------------------------------------------- camera
   // Navigation start → heading-up, tilted like Google Maps; end → back to normal
   const wasNavigating = useRef(false);
@@ -521,6 +569,42 @@ export function LiveMap({
 
   const LocateIcon = !followMode ? Locate : orientation === "heading" ? Navigation2 : LocateFixed;
   const btn = "w-10 h-10 rounded-full bg-background/95 backdrop-blur shadow-lg border border-border/60 flex items-center justify-center active:scale-95 transition-transform touch-manipulation";
+
+  if (mapFailed) {
+    const others = riders.filter(r => r.id !== currentUserId && hasLocation(r));
+    return (
+      <div className={cn("relative w-full h-full bg-secondary/40 overflow-y-auto", className)}>
+        <div className="max-w-sm mx-auto px-4 pt-28 pb-40 space-y-3">
+          <div className="glass-card p-4 text-sm">
+            <p className="font-semibold mb-1">Map can't load on this browser</p>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              It needs 3D graphics (WebGL), which is turned off here. Live tracking, chat, SOS and turn-by-turn still work.
+              Fix: Chrome → Settings → System → turn on "Use graphics acceleration", or open the link in another browser.
+            </p>
+          </div>
+          {destination && (
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}`}
+              target="_blank" rel="noopener noreferrer"
+              className="glass-card p-3 flex items-center justify-between text-sm font-medium text-primary"
+            >
+              Open route in Google Maps <span aria-hidden>↗</span>
+            </a>
+          )}
+          <p className="text-xs uppercase tracking-wider text-muted-foreground pt-2">Your crew</p>
+          {others.length === 0 && <p className="text-sm text-muted-foreground">No other riders sharing location yet.</p>}
+          {others.map(r => (
+            <div key={r.id} className="glass-card p-3 flex items-center justify-between text-sm">
+              <span className="font-medium truncate">{r.name}</span>
+              <span className="tabular-nums text-muted-foreground">
+                {Math.round(r.location.speed)} km/h{userLoc ? ` · ${distanceKm(userLoc, r.location).toFixed(1)} km away` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={cn("relative w-full h-full", className)}>

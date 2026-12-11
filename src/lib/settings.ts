@@ -18,6 +18,7 @@ export interface RideSettings {
   alertSound: boolean;
   alertVibrate: boolean;
   wrapped: boolean;        // show Ride Wrapped cards after a ride
+  readAloud: boolean;      // speak incoming chat messages while riding
 }
 
 export const DEFAULT_SETTINGS: RideSettings = {
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: RideSettings = {
   alertSound: true,
   alertVibrate: true,
   wrapped: true,
+  readAloud: true,
 };
 
 const KEY = "ride-together:settings:v1";
