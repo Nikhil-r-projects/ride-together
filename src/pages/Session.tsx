@@ -154,7 +154,38 @@ function SessionContent() {
     : (localDestination ?? activeGroup.destination);
   // A member who planned their own trip uses their own stops; otherwise the group's
   const personalPlan = isLive && !isLeader && localDestination != null && !followLeader;
-  const waypoints = isLive && !personalPlan ? activeGroup.waypoints || [] : localWaypoints;
+  const planWaypoints = isLive && !personalPlan ? activeGroup.waypoints || [] : localWaypoints;
+
+  // Following the leader to a group destination: ride the LEADER's path, not your own shortest one.
+  // Route = you → where the leader is → the leader's remaining stops / chosen road → destination.
+  // Stops the leader has already passed are dropped so you're never sent backwards.
+  const leaderAhead = (() => {
+    if (!followLeader || !followTarget || !activeGroup.destination || !userPos) return false;
+    if (haversine(userPos, followTarget) < 300) return false; // already with the leader
+    // leader clearly behind you → don't turn you around; just use the leader's road
+    return haversine(followTarget, activeGroup.destination) < haversine(userPos, activeGroup.destination) + 1000;
+  })();
+  const followWaypoints = useMemo<Waypoint[]>(() => {
+    if (!followLeader || !followTarget || !activeGroup.destination) return planWaypoints;
+    const dest = activeGroup.destination;
+    // drop the stops the leader has already gone past
+    let start = 0;
+    for (let i = 0; i < planWaypoints.length; i++) {
+      const next = planWaypoints[i + 1] ?? dest;
+      if (haversine(followTarget, next) < haversine(planWaypoints[i], next)) start = i + 1;
+    }
+    const ahead = planWaypoints.slice(start);
+    if (!leaderAhead) return ahead;
+    return [{
+      id: `leader-${followTarget.lat.toFixed(4)},${followTarget.lng.toFixed(4)}`,
+      name: `${leaderRider?.name ?? "Leader"} (leader)`,
+      lat: followTarget.lat, lng: followTarget.lng, type: 'custom' as const,
+    }, ...ahead];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followLeader, followTarget, leaderAhead, planWaypoints, activeGroup.destination?.lat, activeGroup.destination?.lng]);
+  const waypoints = followWaypoints;
+  // the leader's spot isn't a "stop" to draw on the map — the leader's own pin shows it
+  const mapWaypoints = waypoints.filter(w => !w.id.startsWith("leader-"));
 
   // ---- Routing (OSRM, free) -------------------------------------------------
   const { route, routes, selected: selectedRoute, selectRoute, loading: routeLoading, calculateRoute, clearRoute } = useRouting();
@@ -199,9 +230,28 @@ function SessionContent() {
     if (!userPos) return;
     lastRouteAt.current = Date.now();
     offRouteCount.current = 0;
-    calculateRoute(userPos, destination, pendingStops(), { alternatives: true, ...routeOpts });
+    calculateRoute(userPos, destination, pendingStops(), { alternatives: !followLeader, ...routeOpts });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeKey, userPos != null, routeOpts.avoidTolls, routeOpts.avoidHighways]);
+  }, [routeKey, userPos != null, routeOpts.avoidTolls, routeOpts.avoidHighways, followLeader]);
+
+  // Time labels for each route option, placed where that road is furthest from the others
+  const routeChips = useMemo(() => {
+    if (routes.length < 2) return undefined;
+    const sample = (g: [number, number][]) => g.filter((_, i) => i % Math.max(1, Math.floor(g.length / 60)) === 0);
+    const samples = routes.map(r => sample(r.geometry));
+    const fmt = (sec: number) => { const m = Math.round(sec / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim(); };
+    return routes.map((r, i) => {
+      let best = samples[i][Math.floor(samples[i].length / 2)] ?? r.geometry[0];
+      let bestD = -1;
+      // skip the shared start/end of the roads
+      for (const p of samples[i].slice(Math.floor(samples[i].length * 0.15), Math.ceil(samples[i].length * 0.85))) {
+        let d = Infinity;
+        samples.forEach((o, j) => { if (j !== i) for (const q of o) d = Math.min(d, haversine({ lat: p[0], lng: p[1] }, { lat: q[0], lng: q[1] })); });
+        if (d > bestD) { bestD = d; best = p; }
+      }
+      return { index: i, lat: best[0], lng: best[1], label: fmt(r.duration), sub: `${(r.distance / 1000).toFixed(r.distance < 10000 ? 1 : 0)} km`, selected: i === selectedRoute };
+    });
+  }, [routes, selectedRoute]);
 
   const progress = useMemo(
     () => (route && userPos ? routeProgress(route, userPos) : null),
@@ -809,8 +859,9 @@ function SessionContent() {
           destination={destination} 
           destinationIsRider={!!followDest && destination === followDest}
           alternativeRoutes={showChooser ? routes.map((r, i) => ({ index: i, geometry: r.geometry })).filter(a => a.index !== selectedRoute) : undefined}
+          routeChips={showChooser ? routeChips : undefined}
           onSelectAlternative={(i) => { selectRoute(i); setShowChooser(true); }}
-          waypoints={waypoints} 
+          waypoints={mapWaypoints} 
           routeGeometry={route?.geometry ?? null}
           className="absolute inset-0"
           isLoadingLocation={geolocation.loading}
@@ -1015,7 +1066,7 @@ function SessionContent() {
             <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span>{ridersOnline}/{activeRiders.length}</span>
             {showRiderList ? <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
-          {destination && !(followLeader && !activeGroup.destination) && (
+          {destination && !followLeader && (
             <button onClick={() => setShowChooser(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 text-xs sm:text-sm font-medium active:scale-95 transition-transform touch-manipulation">
               <Route className="w-3.5 h-3.5" /> Routes
             </button>
@@ -1027,7 +1078,7 @@ function SessionContent() {
                 if (on && !leaderRider) { toast({ title: "Leader's location not available yet", description: "We'll start guiding you as soon as it arrives." }); }
                 setFollowLeader(on);
                 if (on) { setLocalDestination(null); setFollowMode(true); }
-                toast({ title: on ? "Following the leader" : "Stopped following", description: on ? "Directions now lead to the leader and update as they ride." : "Pick your own destination any time." });
+                toast({ title: on ? "Following the leader" : "Stopped following", description: on ? (activeGroup.destination ? "You'll ride the leader's road — via the leader, then their route to the destination." : "Directions now lead to the leader and update as they ride.") : "Pick your own destination any time." });
               }}
               aria-pressed={followLeader}
               className={`glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 text-xs sm:text-sm font-medium active:scale-95 transition-all touch-manipulation ${followLeader ? "bg-primary text-primary-foreground border-primary" : ""}`}
@@ -1079,7 +1130,7 @@ function SessionContent() {
         </div>
       )}
 
-      {showChooser && destination && !(followLeader && !activeGroup.destination) && (
+      {showChooser && destination && !followLeader && (
         <RouteChooser
           routes={routes}
           selected={selectedRoute}

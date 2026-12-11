@@ -20,6 +20,8 @@ interface LiveMapProps {
   /** other road options (grey); tap one to pick it */
   alternativeRoutes?: { index: number; geometry: [number, number][] }[];
   onSelectAlternative?: (index: number) => void;
+  /** time labels drawn on each route option; tapping an unselected one picks it */
+  routeChips?: { index: number; lat: number; lng: number; label: string; sub?: string; selected: boolean }[];
   /** the destination is a rider (follow mode) — their own marker is the target, so no pin */
   destinationIsRider?: boolean;
   riders: Rider[];
@@ -180,6 +182,7 @@ export function LiveMap({
   leftSlot,
   alternativeRoutes,
   onSelectAlternative,
+  routeChips,
   destinationIsRider,
   riders,
   currentUserId,
@@ -378,11 +381,22 @@ export function LiveMap({
       layout: { "line-cap": "round" },
       paint: { "line-color": "#f59e0b", "line-width": 3, "line-dasharray": [2, 2] },
     });
-    // other road options: grey, under the chosen (blue) one, tappable
+    // other road options (Google-style): light blue under the chosen dark-blue one, tappable
+    add({
+      id: "rt-route-alt-casing", type: "line", source: "rt-route-alt",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#6b9be8", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 5, 16, 11, 19, 20] },
+    });
     add({
       id: "rt-route-alt", type: "line", source: "rt-route-alt",
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#94a3b8", "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 16, 8, 19, 14] },
+      paint: { "line-color": "#b4d0fb", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 16, 7, 19, 14] },
+    });
+    // invisible, finger-wide strip so the light-blue lines are easy to tap
+    add({
+      id: "rt-route-alt-hit", type: "line", source: "rt-route-alt",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#000000", "line-opacity": 0, "line-width": 28 },
     });
     add({
       id: "rt-route-casing", type: "line", source: "rt-route",
@@ -475,8 +489,41 @@ export function LiveMap({
       const idx = e.features?.[0]?.properties?.index;
       if (typeof idx === "number") altSelectRef.current?.(idx);
     };
-    map.on("click", "rt-route-alt", onClick);
-    return () => { map.off("click", "rt-route-alt", onClick); };
+    map.on("click", "rt-route-alt-hit", onClick);
+    return () => { map.off("click", "rt-route-alt-hit", onClick); };
+  }, [styleVersion]);
+
+  // Time chips on each route option ("1 h 12 min"), like Google Maps — tap to pick that road
+  const chipMarkers = useRef<maplibregl.Marker[]>([]);
+  useEffect(() => {
+    const map = mapRef.current;
+    chipMarkers.current.forEach(m => m.remove());
+    chipMarkers.current = [];
+    if (!map || !showRoute || !routeChips?.length) return;
+    for (const c of routeChips) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = `rt-route-chip${c.selected ? " rt-route-chip-on" : ""}`;
+      el.setAttribute("aria-label", `${c.selected ? "Chosen route" : "Pick route"}: ${c.label}`);
+      el.innerHTML = `<b></b>${c.sub ? "<span></span>" : ""}`;
+      (el.querySelector("b") as HTMLElement).textContent = c.label;
+      if (c.sub) (el.querySelector("span") as HTMLElement).textContent = c.sub;
+      el.addEventListener("click", (ev) => { ev.stopPropagation(); if (!c.selected) altSelectRef.current?.(c.index); });
+      const m = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([c.lng, c.lat]).addTo(map);
+      el.style.zIndex = c.selected ? "4" : "3";
+      chipMarkers.current.push(m);
+    }
+    return () => { chipMarkers.current.forEach(m => m.remove()); chipMarkers.current = []; };
+  }, [routeChips, showRoute, styleVersion]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const enter = () => { map.getCanvas().style.cursor = "pointer"; };
+    const leave = () => { map.getCanvas().style.cursor = ""; };
+    map.on("mouseenter", "rt-route-alt-hit", enter);
+    map.on("mouseleave", "rt-route-alt-hit", leave);
+    return () => { map.off("mouseenter", "rt-route-alt-hit", enter); map.off("mouseleave", "rt-route-alt-hit", leave); };
   }, [styleVersion]);
 
   // accuracy halo
