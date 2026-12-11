@@ -52,7 +52,7 @@ const MAX_LOCAL = 15;
 export async function fetchGroupTracks(groupId: string, from: number, to: number, excludeRiderId?: string): Promise<RiderInput[]> {
   const { data: members, error } = await supabase
     .from("group_memberships")
-    .select("id, rider_id, riders(display_name, username)")
+    .select("id, rider_id, riders!group_memberships_rider_id_fkey(display_name, username)")
     .eq("group_id", groupId);
   if (error || !members) return [];
 
