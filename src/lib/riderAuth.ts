@@ -30,7 +30,7 @@ export async function ensureRider(displayName?: string): Promise<string> {
     if (error || !data.session) {
       throw new Error(
         error?.message?.includes("Anonymous")
-          ? "Guest mode is off — tap “Continue with Google” above to sign in."
+          ? "Sign-in is switched off on the server. Turn on Google or guest sign-ins in Supabase → Authentication → Sign In / Providers."
           : error?.message || "Could not sign in"
       );
     }

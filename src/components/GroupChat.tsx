@@ -27,11 +27,7 @@ interface GroupChatProps {
 }
 
 const mockMessages: Message[] = [
-  { id: "1", senderId: "system", senderName: "System", content: "Jordan joined the ride", type: "system", timestamp: Date.now() - 3600000 },
-  { id: "2", senderId: "1", senderName: "Alex", content: "Hey everyone! Ready to ride? 🏍️", type: "text", timestamp: Date.now() - 1800000 },
-  { id: "3", senderId: "3", senderName: "Sam", content: "Let's do this! Weather looks perfect", type: "text", timestamp: Date.now() - 1200000 },
-  { id: "4", senderId: "2", senderName: "Jordan", content: "On my way to the meetup point", type: "text", timestamp: Date.now() - 600000 },
-  { id: "5", senderId: "1", senderName: "Alex", content: "📍 Shared location: Mountain Peak Cafe", type: "location", timestamp: Date.now() - 300000 },
+  { id: "1", senderId: "system", senderName: "System", content: "Demo mode — messages stay on this phone. Start or join a ride to chat with your crew.", type: "system", timestamp: Date.now() },
 ];
 
 const quickReplies = [

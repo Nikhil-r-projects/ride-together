@@ -61,13 +61,6 @@ function createMockGroup(userLat?: number | null, userLng?: number | null): Grou
         stats: { eta: "--", distanceToDest: 0, isOnline: true, batteryLevel: 85 }, 
         breadcrumbs: [] 
       },
-      { 
-        id: "2", 
-        name: "Jordan", 
-        location: { lat: lat - 0.002, lng: lng + 0.001, speed: 0, heading: 0, accuracy: 15, timestamp: Date.now() }, 
-        stats: { eta: "--", distanceToDest: 0, isOnline: true, batteryLevel: 62 }, 
-        breadcrumbs: [] 
-      },
     ],
     createdAt: Date.now(),
     waypoints: []
@@ -602,7 +595,7 @@ function SessionContent() {
         </SectionBoundary>
 
         {/* Location error overlay */}
-        {hasLocationError && (
+        {hasLocationError && geolocation.permissionState === 'denied' && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
             <LocationPermissionPrompt
               error={geolocation.error}
@@ -614,6 +607,15 @@ function SessionContent() {
 
         {/* Status row: GPS, sync, recording, gap — right side, under the top cards */}
         <div className="absolute top-[140px] right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-none">
+          {hasLocationError && geolocation.permissionState !== 'denied' && (
+            <button
+              onClick={geolocation.retry}
+              className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto border border-warning/40"
+            >
+              <RefreshCw className="w-3 h-3 text-warning" />
+              <span className="text-xs">GPS weak · tap to retry</span>
+            </button>
+          )}
           {geolocation.loading && !hasLocationError && (
             <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
               <Loader2 className="w-3 h-3 animate-spin text-primary" />
@@ -660,7 +662,7 @@ function SessionContent() {
 
         {/* Top overlays - responsive */}
         <div className="absolute top-3 left-2 right-2 sm:left-3 sm:right-3 flex gap-1.5 sm:gap-2 z-10">
-          {hud.speed && <SpeedDisplay speed={currentSpeed} speedLimit={settings.speedAlert || activeGroup.speedLimit} className="flex-shrink-0 w-[80px] sm:w-[100px] sm:max-w-[120px]" />}
+          {hud.speed && <SpeedDisplay speed={currentSpeed} speedLimit={settings.speedAlert || activeGroup.speedLimit} className="flex-shrink-0 w-[96px] sm:w-[112px]" />}
           {!hud.turnCard ? <div className="flex-1" /> : navigating && turnInstruction ? (
             <div className="flex-1 min-w-0">
               <button onClick={() => setShowSteps(v => !v)} className="w-full text-left active:scale-[0.98] transition-transform" aria-label="Show all directions">

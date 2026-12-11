@@ -27,60 +27,40 @@ export function SpeedDisplay({ speed, speedLimit = 80, className }: SpeedDisplay
   
   return (
     <div className={cn(
-      "glass-card p-4 animate-fade-in backdrop-blur-xl",
+      "glass-card p-2.5 animate-fade-in backdrop-blur-xl relative",
       isOverLimit && "ring-2 ring-destructive/50",
       className
     )}>
-      <div className="flex items-start gap-4">
-        {/* Main speed display */}
-        <div className="flex-1">
-          <div className="flex items-center gap-2 mb-1">
-            <Gauge className={cn(
-              "w-4 h-4 transition-colors",
-              isOverLimit ? "text-destructive" : "text-primary"
-            )} />
-            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Speed
-            </span>
-          </div>
-          
-          <div className="flex items-baseline gap-1">
-            <span 
-              className={cn(
-                "text-5xl font-display font-bold tracking-tighter transition-colors duration-300",
-                isOverLimit ? "text-destructive" : "text-gradient"
-              )}
-            >
-              {Math.round(speed)}
-            </span>
-            <span className="text-lg font-display text-muted-foreground">km/h</span>
-            
-            {/* Trend indicator */}
-            <div className="ml-2">
-              {trend === 'up' && <TrendingUp className="w-4 h-4 text-success" />}
-              {trend === 'down' && <TrendingDown className="w-4 h-4 text-warning" />}
-              {trend === 'stable' && <Minus className="w-4 h-4 text-muted-foreground" />}
-            </div>
-          </div>
-        </div>
-
-        {/* Speed limit badge */}
-        <div className={cn(
-          "px-3 py-2 rounded-lg text-center transition-colors",
-          isOverLimit ? "bg-destructive/20" : "bg-secondary"
-        )}>
-          <span className="text-xs text-muted-foreground block">Limit</span>
-          <span className={cn(
-            "text-lg font-display font-bold",
-            isOverLimit ? "text-destructive" : "text-foreground"
-          )}>
-            {speedLimit}
-          </span>
-        </div>
+      {/* Speed-limit roundel, like a road sign */}
+      <div
+        className={cn(
+          "absolute top-1.5 right-1.5 w-7 h-7 rounded-full border-[3px] bg-white flex items-center justify-center text-[11px] font-bold text-black",
+          isOverLimit ? "border-destructive animate-pulse" : "border-red-500"
+        )}
+        aria-label={`Speed limit ${speedLimit}`}
+      >
+        {speedLimit}
       </div>
-      
+      <div className="flex items-center gap-1 text-muted-foreground">
+        <Gauge className={cn("w-3.5 h-3.5", isOverLimit ? "text-destructive" : "text-primary")} />
+        {trend === 'up' && <TrendingUp className="w-3 h-3 text-success" />}
+        {trend === 'down' && <TrendingDown className="w-3 h-3 text-warning" />}
+        {trend === 'stable' && <Minus className="w-3 h-3" />}
+      </div>
+      <div className="mt-0.5 leading-none">
+        <span
+          className={cn(
+            "text-4xl font-display font-bold tracking-tighter tabular-nums transition-colors duration-300",
+            isOverLimit ? "text-destructive" : "text-gradient"
+          )}
+        >
+          {Math.round(speed)}
+        </span>
+        <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground mt-0.5">km/h</span>
+      </div>
+
       {/* Speed bar indicator */}
-      <div className="mt-3 h-1.5 bg-secondary rounded-full overflow-hidden">
+      <div className="mt-2 h-1 bg-secondary rounded-full overflow-hidden">
         <div 
           className={cn(
             "h-full rounded-full transition-all duration-500 relative",
@@ -98,8 +78,8 @@ export function SpeedDisplay({ speed, speedLimit = 80, className }: SpeedDisplay
       
       {/* Over limit warning */}
       {isOverLimit && (
-        <div className="mt-2 text-xs text-destructive font-medium animate-pulse">
-          ⚠️ Over speed limit by {Math.round(speed - speedLimit)} km/h
+        <div className="mt-1 text-[10px] text-destructive font-semibold animate-pulse">
+          +{Math.round(speed - speedLimit)} over
         </div>
       )}
     </div>
