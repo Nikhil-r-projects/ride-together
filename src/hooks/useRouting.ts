@@ -8,6 +8,12 @@ interface RoutePoint {
 interface RouteInfo {
   distance: number; // in meters
   duration: number; // in seconds
+  /** km on national/state highways & expressways (NH/SH refs, "Expressway", "Highway") */
+  highwayKm?: number;
+  /** km on roads that are usually tolled (toll-class roads, expressways, NICE, toll plazas) */
+  tollKm?: number;
+  /** main roads, e.g. "Bellary Road, Nandi Hill Road" */
+  via?: string;
   geometry: [number, number][];
   steps: Array<{
     instruction: string;
@@ -55,15 +61,13 @@ export function useRouting() {
       ].join(';');
 
       // Free OSRM servers (no API key). If the first is down or rate-limited, try the next.
-      const alt = opts.alternatives && waypoints.length === 0 ? "&alternatives=3" : "";
-      const exclude = [opts.avoidTolls && "toll", opts.avoidHighways && "motorway"].filter(Boolean).join(",");
-      const base = `${coords}?overview=full&geometries=geojson&steps=true${alt}`;
-      const query = exclude ? `${base}&exclude=${exclude}` : base;
+      // The free routing servers can't exclude roads, so "avoid tolls/highways" is done by
+      // asking for alternatives and picking the one that uses the least of them.
+      const wantAlt = (opts.alternatives || opts.avoidTolls || opts.avoidHighways) && waypoints.length === 0;
+      const query = `${coords}?overview=full&geometries=geojson&steps=true${wantAlt ? "&alternatives=3" : ""}`;
       const servers = [
         `https://router.project-osrm.org/route/v1/driving/${query}`,
         `https://routing.openstreetmap.de/routed-car/route/v1/driving/${query}`,
-        // if a server can't do "avoid", still give a route rather than none
-        ...(exclude ? [`https://router.project-osrm.org/route/v1/driving/${base}`] : []),
       ];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let data: any = null;
@@ -88,7 +92,19 @@ export function useRouting() {
       }
       if (!data) throw lastError instanceof Error ? lastError : new Error('Routing unavailable');
 
+      const roadStats = (osrmRoute: any) => {
+        let hw = 0, toll = 0;
+        for (const leg of osrmRoute.legs) for (const st of leg.steps) {
+          const ref = String(st.ref || ""), name = String(st.name || "");
+          const classes = (st.intersections || []).flatMap((x: any) => x.classes || []);
+          if (/\b(NH|SH|AH)\s?\d/i.test(ref) || /expressway|highway/i.test(name) || classes.includes("motorway")) hw += st.distance;
+          if (classes.includes("toll") || /toll|expressway|\bNICE\b|peripheral ring/i.test(name)) toll += st.distance;
+        }
+        const main = osrmRoute.legs.flatMap((l: any) => l.summary ? [l.summary] : []).join(", ");
+        return { highwayKm: Math.round(hw / 100) / 10, tollKm: Math.round(toll / 100) / 10, via: main || undefined };
+      };
       const toInfo = (osrmRoute: any): RouteInfo => ({
+        ...roadStats(osrmRoute),
         distance: osrmRoute.distance,
         duration: osrmRoute.duration,
         geometry: osrmRoute.geometry.coordinates.map((coord: [number, number]) => [coord[1], coord[0]]),
@@ -106,11 +122,17 @@ export function useRouting() {
         )
       });
       const all: RouteInfo[] = data.routes.map(toInfo);
-      const routeInfo = all[0];
+      // with "avoid", choose the route using the least tolls / highways (then the fastest)
+      let best = 0;
+      if (opts.avoidTolls || opts.avoidHighways) {
+        const cost = (r: RouteInfo) => (opts.avoidTolls ? (r.tollKm || 0) * 1000 : 0) + (opts.avoidHighways ? (r.highwayKm || 0) * 1000 : 0) + r.duration / 60;
+        all.forEach((r, i) => { if (cost(r) < cost(all[best])) best = i; });
+      }
+      const routeInfo = all[best];
 
       if (reqId !== requestRef.current) return routeInfo; // a newer request superseded this one
       setRoutes(all);
-      setSelected(0);
+      setSelected(best);
       setLoading(false);
       return routeInfo;
     } catch (err) {

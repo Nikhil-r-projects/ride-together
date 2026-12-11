@@ -1,7 +1,7 @@
 import { X, Navigation, Route as RouteIcon, ListOrdered } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export interface RouteOption { distance: number; duration: number }
+export interface RouteOption { distance: number; duration: number; via?: string; highwayKm?: number; tollKm?: number }
 
 interface Props {
   routes: RouteOption[];
@@ -41,7 +41,7 @@ export function RouteChooser({ routes, selected, destinationName, avoidTolls, av
         </div>
 
         <div className="mt-3 space-y-2">
-          {loading && !routes.length && <p className="text-sm text-muted-foreground py-3 text-center">Finding routes…</p>}
+          {!routes.length && <p className="text-sm text-muted-foreground py-3 text-center">{loading ? "Finding routes…" : "Waiting for your GPS to plan routes…"}</p>}
           {routes.map((r, i) => (
             <button
               key={i}
@@ -55,9 +55,11 @@ export function RouteChooser({ routes, selected, destinationName, avoidTolls, av
               <div className="flex-1 min-w-0">
                 <p className="font-semibold">{fmtTime(r.duration)} <span className="text-muted-foreground font-normal">· {fmtKm(r.distance)}</span></p>
                 <p className="text-[11px] text-muted-foreground">
-                  {[i === fastest && "Fastest", i === shortest && i !== fastest && "Shortest", i !== fastest && `+${Math.round((r.duration - routes[fastest].duration) / 60)} min`]
-                    .filter(Boolean).join(" · ") || "Route " + (i + 1)}
+                  {[i === fastest && "Fastest", i === shortest && i !== fastest && "Shortest", i !== fastest && `+${Math.round((r.duration - routes[fastest].duration) / 60)} min`,
+                    (r.tollKm ?? 0) > 0.5 ? "may have tolls" : null, (r.highwayKm ?? 0) > 1 ? `${Math.round(r.highwayKm!)} km highway` : "mostly local roads"]
+                    .filter(Boolean).join(" · ")}
                 </p>
+                {r.via && <p className="text-[11px] text-muted-foreground truncate">via {r.via}</p>}
               </div>
               {i === selected && <span className="text-[10px] font-bold text-primary">CHOSEN</span>}
             </button>
@@ -80,7 +82,7 @@ export function RouteChooser({ routes, selected, destinationName, avoidTolls, av
           </button>
         </div>
 
-        <p className="mt-2 text-[10px] text-muted-foreground">Tap a grey line on the map to pick it too. Times are typical for the road (live traffic isn't available on free maps).</p>
+        <p className="mt-2 text-[10px] text-muted-foreground">Tap a grey line on the map to pick it too. Times are typical for the road — live traffic isn't available on free maps. "Avoid" picks the option with the least tolls/highways.</p>
 
         <button onClick={onStart} disabled={!routes.length} className="mt-3 w-full h-12 rounded-xl bg-primary text-primary-foreground font-bold flex items-center justify-center gap-2 disabled:opacity-50">
           <Navigation className="w-4 h-4" /> {forGroup ? "Start — whole crew uses this route" : "Start"}
