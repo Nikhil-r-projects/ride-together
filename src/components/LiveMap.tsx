@@ -574,7 +574,7 @@ export function LiveMap({
     const others = riders.filter(r => r.id !== currentUserId && hasLocation(r));
     return (
       <div className={cn("relative w-full h-full bg-secondary/40 overflow-y-auto", className)}>
-        <div className="max-w-sm mx-auto px-4 pt-28 pb-40 space-y-3">
+        <div className="max-w-sm mx-auto px-4 pt-40 pb-48 space-y-3">
           <div className="glass-card p-4 text-sm">
             <p className="font-semibold mb-1">Map can't load on this browser</p>
             <p className="text-muted-foreground text-xs leading-relaxed">

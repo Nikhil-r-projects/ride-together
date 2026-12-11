@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { X } from "lucide-react";
 
 export const HAZARDS = [
@@ -22,6 +23,11 @@ interface HazardSheetProps {
 
 /** One-tap hazard report: drops a pin for the whole group at your position. Big buttons for gloves. */
 export function HazardSheet({ onReport, onClose }: HazardSheetProps) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 animate-fade-in" onClick={onClose}>
       <div
