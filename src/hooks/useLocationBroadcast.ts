@@ -52,6 +52,7 @@ export function useLocationBroadcast({
 }: UseLocationBroadcastOptions) {
   const lastSentRef = useRef(0);
   const latestRef = useRef<LocationData | null>(null);
+  const lastKnownRef = useRef<LocationData | null>(null);
   const queueRef = useRef<QueuedPoint[]>(loadQueue());
   const flushingRef = useRef(false);
   const [status, setStatus] = useState<SyncStatus>(
@@ -131,6 +132,7 @@ export function useLocationBroadcast({
   const broadcast = useCallback((location: LocationData) => {
     if (!groupMembershipId || !enabled) return;
     latestRef.current = location;
+    lastKnownRef.current = location;
     if (Date.now() - lastSentRef.current >= intervalMs) {
       latestRef.current = null;
       void send(location);
@@ -147,6 +149,9 @@ export function useLocationBroadcast({
         void send(loc);
       } else if (queueRef.current.length > 0) {
         void flush();
+      } else if (lastKnownRef.current && Date.now() - lastSentRef.current >= 20000) {
+        // heartbeat: a rider standing still still shows as live to the crew
+        void send({ ...lastKnownRef.current, speed: 0 });
       }
     }, intervalMs);
     return () => clearInterval(t);
