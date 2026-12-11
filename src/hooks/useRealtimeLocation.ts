@@ -55,7 +55,7 @@ export function useRealtimeLocation({
                 id,
                 group_id,
                 rider_id,
-                riders!inner (
+                riders!group_memberships_rider_id_fkey!inner (
                   id,
                   username,
                   display_name,

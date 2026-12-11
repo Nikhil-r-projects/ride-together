@@ -41,7 +41,7 @@ async function loadRiders(groupId: string): Promise<Map<string, Rider>> {
       id,
       rider_id,
       role,
-      riders!inner (
+      riders!group_memberships_rider_id_fkey!inner (
         id,
         username,
         display_name,
@@ -55,7 +55,7 @@ async function loadRiders(groupId: string): Promise<Map<string, Rider>> {
       )
     `)
     .eq('group_id', groupId);
-  if (error) throw error;
+  if (error) throw new Error(`Couldn't load the crew: ${error.message}`);
 
   const ids = (membersData || []).map(m => m.id);
   const latest = new Map<string, { lat: number; lng: number; speed: number | null; heading: number | null; accuracy: number | null; recorded_at: string }>();
