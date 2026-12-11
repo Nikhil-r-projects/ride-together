@@ -5,6 +5,7 @@ import type * as GeoJSON from "geojson";
 import { cn } from "@/lib/utils";
 import { Layers, Users, Plus, Minus, LocateFixed, Locate, Navigation2, Box, Route as RouteIcon, X, Crosshair } from "lucide-react";
 import type { Rider, Waypoint } from "@/types";
+import { tileUrls, padBounds, downloadTiles, type Bounds } from "@/lib/offlineMap";
 
 export interface PickedPlace {
   lat: number;
@@ -201,6 +202,7 @@ export function LiveMap({
   const centeredOnce = useRef(false);
 
   const [mapType, setMapType] = useState<MapType>(initialMapType);
+  const [offline, setOffline] = useState<{ done: number; total: number; saved?: number } | null>(null);
   const [orientation, setOrientation] = useState<Orientation>("north");
   const [is3D, setIs3D] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
@@ -659,6 +661,40 @@ export function LiveMap({
   const LocateIcon = !followMode ? Locate : orientation === "heading" ? Navigation2 : LocateFixed;
   const btn = "w-10 h-10 rounded-full bg-background/95 backdrop-blur shadow-lg border border-border/60 flex items-center justify-center active:scale-95 transition-transform touch-manipulation";
 
+  // Download tiles (+ label fonts) for the route corridor, or what's on screen, so the map works offline
+  const saveOffline = async () => {
+    const map = mapRef.current;
+    if (!map) return;
+    let b: Bounds;
+    if (routeGeometry?.length) {
+      const lngs = routeGeometry.map(p => p[0]), lats = routeGeometry.map(p => p[1]);
+      b = padBounds({ west: Math.min(...lngs), east: Math.max(...lngs), south: Math.min(...lats), north: Math.max(...lats) }, 2);
+    } else {
+      const v = map.getBounds();
+      b = padBounds({ west: v.getWest(), east: v.getEast(), south: v.getSouth(), north: v.getNorth() }, 1);
+    }
+    const style = map.getStyle();
+    const templates: string[] = [];
+    for (const id of Object.keys(style.sources || {})) {
+      const src = map.getSource(id) as unknown as { tiles?: string[] } | undefined;
+      if (src?.tiles?.length) templates.push(src.tiles[0]);
+    }
+    const urls = tileUrls(templates, b, 10, 15);
+    if (style.glyphs) {
+      const fonts = new Set<string>();
+      for (const l of style.layers || []) {
+        const f = (l as { layout?: Record<string, unknown> }).layout?.["text-font"];
+        if (Array.isArray(f) && f.every(x => typeof x === "string")) fonts.add((f as string[]).join(","));
+      }
+      for (const f of fonts) for (const r of ["0-255", "256-511", "8192-8447"]) {
+        urls.push(style.glyphs.replace("{fontstack}", encodeURIComponent(f)).replace("{range}", r));
+      }
+    }
+    setOffline({ done: 0, total: urls.length });
+    const saved = await downloadTiles(urls, (done, total) => setOffline({ done, total }));
+    setOffline({ done: urls.length, total: urls.length, saved });
+  };
+
   if (mapFailed) {
     const others = riders.filter(r => r.id !== currentUserId && hasLocation(r));
     return (
@@ -762,6 +798,22 @@ export function LiveMap({
               <span className="flex items-center gap-2"><RouteIcon className="w-4 h-4" /> Show route</span>
               <input type="checkbox" checked={showRoute} onChange={e => setShowRoute(e.target.checked)} className="accent-[hsl(var(--primary))]" />
             </label>
+          </div>
+          <div className="mt-3 pt-3 border-t border-border/60">
+            <span className="text-sm font-semibold">Offline map</span>
+            {offline && offline.saved == null ? (
+              <div className="mt-2">
+                <div className="h-1.5 rounded-full bg-secondary overflow-hidden">
+                  <div className="h-full bg-primary transition-all" style={{ width: `${Math.round((offline.done / Math.max(1, offline.total)) * 100)}%` }} />
+                </div>
+                <p className="mt-1 text-[11px] text-muted-foreground">Saving… {offline.done}/{offline.total}</p>
+              </div>
+            ) : (
+              <button onClick={saveOffline} className="mt-2 w-full h-9 rounded-lg bg-primary text-primary-foreground text-xs font-semibold">
+                {routeGeometry?.length ? "Save route area for offline" : "Save this area for offline"}
+              </button>
+            )}
+            {offline?.saved != null && <p className="mt-1 text-[11px] text-success">✓ Saved — this area works without internet.</p>}
           </div>
           <p className="mt-3 text-[11px] text-muted-foreground leading-snug">
             Tip: two fingers to rotate or tilt. Long-press anywhere to drop a pin. Tap a place for details.

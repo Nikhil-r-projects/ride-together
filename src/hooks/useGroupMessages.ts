@@ -13,6 +13,8 @@ export interface ChatMessage {
   lat?: number | null;
   lng?: number | null;
   timestamp: number;
+  /** written while offline — will be sent when the phone is back online */
+  pending?: boolean;
 }
 
 interface Options {
@@ -132,28 +134,74 @@ export function useGroupMessages({ groupId, currentRiderId, riders, enabled, onA
     );
   }, [riders]);
 
+  // ---- Outbox: messages written with no signal are kept on the phone and sent when it's back
+  const outboxKey = groupId ? `ride-together:outbox:${groupId}` : null;
+  type Outgoing = { tempId: string; type: MessageType; content: string; lat: number | null; lng: number | null; at: number };
+  const readOutbox = useCallback((): Outgoing[] => {
+    try { return outboxKey ? JSON.parse(localStorage.getItem(outboxKey) || "[]") : []; } catch { return []; }
+  }, [outboxKey]);
+  const writeOutbox = useCallback((list: Outgoing[]) => {
+    try { if (outboxKey) localStorage.setItem(outboxKey, JSON.stringify(list.slice(-100))); } catch { /* full */ }
+  }, [outboxKey]);
+
+  const insert = useCallback(async (o: Outgoing) => {
+    const { data, error } = await supabase
+      .from("messages")
+      .insert({ group_id: groupId!, rider_id: currentRiderId!, type: o.type, content: o.content.slice(0, 1000), lat: o.lat, lng: o.lng })
+      .select("id, rider_id, type, content, lat, lng, created_at")
+      .single();
+    if (error) throw new Error(error.message);
+    const msg = toChat(data as DbMessage);
+    seenRef.current.add(msg.id);
+    if (!lastAtRef.current || msg.timestamp > lastAtRef.current) lastAtRef.current = msg.timestamp;
+    setMessages(prev => [...prev.filter(p => p.id !== o.tempId && p.id !== msg.id), msg]);
+  }, [groupId, currentRiderId, toChat]);
+
+  const flushing = useRef(false);
+  const flushOutbox = useCallback(async () => {
+    if (flushing.current || !navigator.onLine || !groupId || !currentRiderId) return;
+    flushing.current = true;
+    try {
+      let list = readOutbox();
+      while (list.length) {
+        await insert(list[0]);
+        list = list.slice(1);
+        writeOutbox(list);
+      }
+    } catch { /* still offline — try later */ } finally { flushing.current = false; }
+  }, [groupId, currentRiderId, readOutbox, writeOutbox, insert]);
+
+  // show queued messages after a reload, and send them as soon as we're online
+  useEffect(() => {
+    if (!enabled || !groupId || !currentRiderId) return;
+    const queued = readOutbox();
+    if (queued.length) {
+      setMessages(prev => [...prev, ...queued.filter(q => !prev.some(p => p.id === q.tempId)).map(q => ({
+        id: q.tempId, senderId: currentRiderId, senderName: "You", content: q.content, type: q.type, lat: q.lat, lng: q.lng, timestamp: q.at, pending: true,
+      }))]);
+    }
+    void flushOutbox();
+    const t = setInterval(() => void flushOutbox(), 5000);
+    window.addEventListener("online", flushOutbox);
+    return () => { clearInterval(t); window.removeEventListener("online", flushOutbox); };
+  }, [enabled, groupId, currentRiderId, readOutbox, flushOutbox]);
+
   const send = useCallback(
     async (content: string, type: MessageType = "text", coords?: { lat: number; lng: number } | null) => {
       if (!groupId || !currentRiderId) throw new Error("Not in a live ride");
-      const { data, error } = await supabase
-        .from("messages")
-        .insert({
-          group_id: groupId,
-          rider_id: currentRiderId,
-          type,
-          content: content.slice(0, 1000),
-          lat: coords?.lat ?? null,
-          lng: coords?.lng ?? null,
-        })
-        .select("id, rider_id, type, content, lat, lng, created_at")
-        .single();
-      if (error) throw new Error(error.message);
-      const msg = toChat(data as DbMessage);
-      seenRef.current.add(msg.id);
-      if (!lastAtRef.current || msg.timestamp > lastAtRef.current) lastAtRef.current = msg.timestamp;
-      setMessages(prev => (prev.some(p => p.id === msg.id) ? prev : [...prev, msg]));
+      const o: Outgoing = { tempId: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type, content, lat: coords?.lat ?? null, lng: coords?.lng ?? null, at: Date.now() };
+      try {
+        if (!navigator.onLine) throw new Error("offline");
+        await insert(o);
+      } catch (err) {
+        // no signal (or a network blip): keep it and send it later instead of losing it
+        const offlineish = !navigator.onLine || /fetch|network|offline|Failed/i.test((err as Error).message);
+        if (!offlineish) throw err;
+        writeOutbox([...readOutbox(), o]);
+        setMessages(prev => [...prev, { id: o.tempId, senderId: currentRiderId, senderName: "You", content, type, lat: o.lat, lng: o.lng, timestamp: o.at, pending: true }]);
+      }
     },
-    [groupId, currentRiderId, toChat]
+    [groupId, currentRiderId, insert, readOutbox, writeOutbox]
   );
 
   const markRead = useCallback(() => setUnread(0), []);

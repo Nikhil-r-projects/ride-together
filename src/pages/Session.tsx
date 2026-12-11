@@ -330,7 +330,18 @@ function SessionContent() {
     }
     try {
       const text = isSos ? "Needs help!" : "Wait for me!";
+      const offlineNow = !navigator.onLine;
       await send(userPos ? `${text} ${mapsLink(userPos)}` : text, type, userPos);
+      if (offlineNow) {
+        toast({ title: isSos ? "🚨 No internet — SOS queued" : "✋ No internet — alert queued", description: "It goes to the crew the moment you get signal.", variant: isSos ? "destructive" : "default" });
+        if (isSos) {
+          // SMS works without internet: open the messages app with your location ready to send
+          const me = riders.find(r => r.id === currentRiderId);
+          const body = `SOS from ${me?.name || "a rider"} on ride ${activeGroup.name}. ${userPos ? `Location: ${mapsLink(userPos)}` : "Location unknown."}`;
+          window.location.href = `sms:${(me?.emergencyPhone || "").replace(/\s/g, "")}?body=${encodeURIComponent(body)}`;
+        }
+        return;
+      }
       toast({ title: isSos ? "🚨 SOS Alert Sent!" : "✋ Wait Alert Sent", description: "Everyone in the ride has been notified.", variant: isSos ? "destructive" : "default" });
     } catch (err) {
       toast({ title: "Alert failed", description: (err as Error).message, variant: "destructive" });

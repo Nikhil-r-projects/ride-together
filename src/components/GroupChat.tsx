@@ -14,6 +14,7 @@ interface Message {
   timestamp: number;
   lat?: number | null;
   lng?: number | null;
+  pending?: boolean;
 }
 
 interface GroupChatProps {
@@ -293,7 +294,7 @@ function MessageBubble({
         )}
       </div>
       <span className="text-[10px] text-muted-foreground mx-3">
-        {formatTime(message.timestamp)}
+        {message.pending ? "⏳ sends when you have signal" : formatTime(message.timestamp)}
       </span>
     </div>
   );

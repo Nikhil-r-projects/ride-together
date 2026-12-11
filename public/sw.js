@@ -1,6 +1,8 @@
 /* Ride Together service worker — app shell offline + map tile cache.
    Live data (Supabase, routing, search, weather) is never cached. */
-const VERSION = "rt-v3";
+const VERSION = "rt-v4";
+// Map areas the rider downloaded for offline use — kept across app updates, never trimmed
+const OFFLINE_TILES = "rt-offline-tiles";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const TILES = `${VERSION}-tiles`;
@@ -24,7 +26,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => !k.startsWith(VERSION)).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => !k.startsWith(VERSION) && k !== OFFLINE_TILES).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -74,7 +76,7 @@ self.addEventListener("fetch", (event) => {
   if (TILE_HOSTS.some((h) => url.hostname.includes(h))) {
     event.respondWith(
       caches.open(TILES).then(async (cache) => {
-        const hit = await cache.match(req);
+        const hit = (await cache.match(req)) || (await (await caches.open(OFFLINE_TILES)).match(req));
         const network = fetch(req).then((res) => {
           if (res.ok || res.type === "opaque") {
             cache.put(req, res.clone());
