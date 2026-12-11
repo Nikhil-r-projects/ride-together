@@ -22,7 +22,7 @@ export interface RideSettings {
 }
 
 export const DEFAULT_SETTINGS: RideSettings = {
-  hud: { speed: true, turnCard: true, statsBar: true, weather: true, quickActions: true, groupGap: true },
+  hud: { speed: true, turnCard: true, statsBar: true, weather: false, quickActions: false, groupGap: false },
   voice: true,
   keepScreenOn: true,
   batterySaver: false,
@@ -34,15 +34,22 @@ export const DEFAULT_SETTINGS: RideSettings = {
   readAloud: true,
 };
 
-const KEY = "ride-together:settings:v1";
+const KEY = "ride-together:settings:v2";
+const OLD_KEY = "ride-together:settings:v1";
 const listeners = new Set<() => void>();
 let cache: RideSettings | null = null;
 
 function read(): RideSettings {
   if (cache) return cache;
   try {
-    const raw = localStorage.getItem(KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
+    let raw = localStorage.getItem(KEY);
+    let parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed) {
+      // v1 → v2: keep personal choices, but reset the ride screen to the new clean layout
+      const old = localStorage.getItem(OLD_KEY);
+      parsed = old ? { ...JSON.parse(old), hud: undefined } : {};
+      raw = JSON.stringify(parsed);
+    }
     cache = { ...DEFAULT_SETTINGS, ...parsed, hud: { ...DEFAULT_SETTINGS.hud, ...(parsed.hud || {}) } };
   } catch {
     cache = DEFAULT_SETTINGS;

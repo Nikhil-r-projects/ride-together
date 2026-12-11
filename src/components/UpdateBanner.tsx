@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { useAppUpdate } from "@/lib/appUpdate";
 
@@ -6,10 +6,16 @@ import { useAppUpdate } from "@/lib/appUpdate";
 export function UpdateBanner() {
   const { updateReady, applyUpdate } = useAppUpdate();
   const [dismissed, setDismissed] = useState(false);
-  if (!updateReady || dismissed) return null;
 
   let riding = false;
   try { riding = !!localStorage.getItem("ride-together:active-ride"); } catch { /* ignore */ }
+
+  // Not recording a ride? Update straight away so every phone in the crew runs the same version.
+  useEffect(() => {
+    if (updateReady && !riding) void applyUpdate();
+  }, [updateReady, riding, applyUpdate]);
+
+  if (!updateReady || dismissed || !riding) return null;
 
   return (
     <div className="fixed top-[max(8px,env(safe-area-inset-top))] inset-x-0 z-[80] flex justify-center px-3 pointer-events-none">

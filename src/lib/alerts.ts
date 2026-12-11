@@ -43,3 +43,22 @@ export function alertFeedback(kind: keyof typeof PATTERNS) {
     for (const [f, at, d] of p.tones) tone(f, t0 + at, d, kind === "message" ? 0.1 : 0.25);
   }
 }
+
+/** Ask once (from a tap) so alerts can show as phone notifications when the app is in the background. */
+export function askNotificationPermission() {
+  try {
+    if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+  } catch { /* unsupported */ }
+}
+
+/** System notification, only when the app isn't on screen (otherwise the in-app alert is enough). */
+export async function notifyInBackground(title: string, body: string, urgent = false) {
+  try {
+    if (document.visibilityState === "visible") return;
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const reg = await navigator.serviceWorker?.getRegistration();
+    const opts = { body, icon: "/icon-192.png", badge: "/icon-192.png", tag: urgent ? "sos" : "chat", renotify: true, requireInteraction: urgent, vibrate: urgent ? [400, 120, 400, 120, 400] : [80] } as NotificationOptions;
+    if (reg) await reg.showNotification(title, opts);
+    else new Notification(title, opts);
+  } catch { /* unsupported */ }
+}

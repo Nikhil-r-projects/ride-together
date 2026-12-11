@@ -41,7 +41,7 @@ interface LiveMapProps {
   hazards?: { id: string; lat: number; lng: number; label: string; emoji: string; by: string; at: number }[];
 }
 
-type MapType = "standard" | "light" | "satellite" | "terrain";
+type MapType = "standard" | "streets" | "light" | "satellite" | "terrain";
 type Orientation = "north" | "heading";
 
 // ---------------------------------------------------------------------------
@@ -61,6 +61,13 @@ function rasterStyle(sources: { id: string; tiles: string[]; maxzoom?: number; a
 const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services";
 const MAP_STYLES: Record<MapType, { label: string; style: string | StyleSpecification; vector: boolean }> = {
   standard: { label: "Default", style: "https://tiles.openfreemap.org/styles/liberty", vector: true },
+  streets: {
+    label: "Lite",
+    vector: false,
+    style: rasterStyle([
+      { id: "streets", tiles: [`${ESRI}/World_Street_Map/MapServer/tile/{z}/{y}/{x}`], attribution: "© Esri, HERE, Garmin, © OpenStreetMap contributors" },
+    ]),
+  },
   light: { label: "Light", style: "https://tiles.openfreemap.org/styles/positron", vector: true },
   satellite: {
     label: "Satellite",
@@ -86,6 +93,18 @@ const MAP_STYLES: Record<MapType, { label: string; style: string | StyleSpecific
 };
 
 const INDIA_CENTER: [number, number] = [78.9629, 20.5937];
+
+// Older / low-memory phones struggle with 3D buildings and vector maps
+const LOW_END = typeof navigator !== "undefined" &&
+  ((navigator.hardwareConcurrency || 8) <= 4 || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory || 8) <= 3);
+const MAP_TYPE_KEY = "ride-together:map-type";
+function initialMapType(): MapType {
+  try {
+    const saved = localStorage.getItem(MAP_TYPE_KEY) as MapType | null;
+    if (saved && saved in MAP_STYLES) return saved;
+  } catch { /* ignore */ }
+  return LOW_END ? "streets" : "standard";
+}
 const NAV_PITCH = 55;
 const TILT_PITCH = 50;
 
@@ -178,7 +197,7 @@ export function LiveMap({
   const hazardMarkers = useRef<maplibregl.Marker[]>([]);
   const centeredOnce = useRef(false);
 
-  const [mapType, setMapType] = useState<MapType>("standard");
+  const [mapType, setMapType] = useState<MapType>(initialMapType);
   const [orientation, setOrientation] = useState<Orientation>("north");
   const [is3D, setIs3D] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
@@ -188,8 +207,8 @@ export function LiveMap({
   const [mapFailed, setMapFailed] = useState(false);
 
   // keep latest callbacks/values for map event handlers
-  const live = useRef({ followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation });
-  live.current = { followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation };
+  const live = useRef({ followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation, mapType });
+  live.current = { followMode, onToggleFollow, onPickPlace, heading: heading ?? 0, orientation, mapType };
 
   const currentUser = riders.find(r => r.id === currentUserId);
   const userLoc = currentUser && hasLocation(currentUser)
@@ -204,7 +223,7 @@ export function LiveMap({
     try {
       map = new maplibregl.Map({
         container: containerRef.current,
-        style: MAP_STYLES.standard.style,
+        style: MAP_STYLES[initialMapType()].style,
         center: INDIA_CENTER,
         zoom: 4,
         attributionControl: { compact: true },
@@ -221,7 +240,33 @@ export function LiveMap({
     map.touchZoomRotate.enableRotation();
     map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 90 }), "bottom-left");
 
-    map.on("style.load", () => setStyleVersion(v => v + 1));
+    // If the detailed map doesn't load within 10 s (slow network / weak phone), switch to the lite map
+    let styleLoaded = false;
+    const watchdog = setTimeout(() => {
+      if (!styleLoaded && MAP_STYLES[live.current.mapType]?.vector) {
+        try { localStorage.setItem(MAP_TYPE_KEY, "streets"); } catch { /* ignore */ }
+        setMapType("streets");
+      }
+    }, 10000);
+    map.on("style.load", () => {
+      styleLoaded = true;
+      clearTimeout(watchdog);
+      // 3D buildings are the heaviest part of the map — drop them on low-end phones
+      if (LOW_END) {
+        for (const l of map.getStyle().layers || []) {
+          if (l.type === "fill-extrusion") { try { map.setLayoutProperty(l.id, "visibility", "none"); } catch { /* ignore */ } }
+        }
+      }
+      setStyleVersion(v => v + 1);
+    });
+    map.on("error", (e) => {
+      // style or tile server unreachable before the map ever loaded → lite map
+      if (!styleLoaded && MAP_STYLES[live.current.mapType]?.vector) {
+        console.warn("Map style failed, using lite map", e?.error?.message);
+        clearTimeout(watchdog);
+        setMapType("streets");
+      }
+    });
     map.on("rotate", () => setBearing(map.getBearing()));
 
     // A user gesture (not our own camera moves) stops following, like Google Maps
@@ -350,6 +395,7 @@ export function LiveMap({
   const firstStyle = useRef(true);
   useEffect(() => {
     if (firstStyle.current) { firstStyle.current = false; return; }
+    try { localStorage.setItem(MAP_TYPE_KEY, mapType); } catch { /* ignore */ }
     mapRef.current?.setStyle(MAP_STYLES[mapType].style);
   }, [mapType]);
 
@@ -630,10 +676,6 @@ export function LiveMap({
 
         <button onClick={() => setShowLayers(s => !s)} className={cn(btn, showLayers && "text-primary")} aria-label="Map type and details">
           <Layers className="w-5 h-5" />
-        </button>
-
-        <button onClick={() => setIs3D(v => !v)} className={cn(btn, is3D && "text-primary")} aria-label="Toggle 3D view">
-          <Box className="w-5 h-5" />
         </button>
 
         <button onClick={handleFocusGroup} className={btn} aria-label="Show whole group">

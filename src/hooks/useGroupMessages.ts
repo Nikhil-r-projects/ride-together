@@ -40,6 +40,8 @@ export function useGroupMessages({ groupId, currentRiderId, riders, enabled, onA
   const ridersRef = useRef(riders);
   ridersRef.current = riders;
   const onAlertRef = useRef(onAlert);
+  const seenRef = useRef(new Set<string>());
+  const lastAtRef = useRef<number | null>(null);
   onAlertRef.current = onAlert;
 
   const toChat = useCallback((m: DbMessage): ChatMessage => {
@@ -67,27 +69,54 @@ export function useGroupMessages({ groupId, currentRiderId, riders, enabled, onA
       .order("created_at", { ascending: false })
       .limit(100)
       .then(({ data }) => {
-        if (!cancelled && data) setMessages(data.reverse().map(toChat));
+        if (!cancelled && data) {
+          const list = data.reverse().map(toChat);
+          list.forEach(m => seenRef.current.add(m.id));
+          if (list.length) lastAtRef.current = list[list.length - 1].timestamp;
+          setMessages(list);
+        }
       });
+
+    // one path for realtime and polling: each message is shown and alerted exactly once
+    const deliver = (msg: ChatMessage) => {
+      if (seenRef.current.has(msg.id)) return;
+      seenRef.current.add(msg.id);
+      if (!lastAtRef.current || msg.timestamp > lastAtRef.current) lastAtRef.current = msg.timestamp;
+      setMessages(prev => (prev.some(p => p.id === msg.id) ? prev : [...prev, msg]));
+      if (msg.senderId !== currentRiderId) {
+        setUnread(n => n + 1);
+        onAlertRef.current?.(msg);
+      }
+    };
 
     const channel = supabase
       .channel(`group-messages-${groupId}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages", filter: `group_id=eq.${groupId}` },
-        (payload) => {
-          const msg = toChat(payload.new as DbMessage);
-          setMessages(prev => (prev.some(p => p.id === msg.id) ? prev : [...prev, msg]));
-          if (msg.senderId !== currentRiderId) {
-            setUnread(n => n + 1);
-            onAlertRef.current?.(msg);
-          }
-        }
+        (payload) => deliver(toChat(payload.new as DbMessage))
       )
       .subscribe();
 
+    // Safety net: realtime can silently drop on mobile networks / sleeping phones.
+    // Every 4 s ask for anything newer than the last message we have.
+    const poll = setInterval(async () => {
+      if (cancelled || document.visibilityState !== "visible" || !navigator.onLine) return;
+      const since = new Date((lastAtRef.current ?? Date.now() - 60_000) - 1).toISOString();
+      const { data } = await supabase
+        .from("messages")
+        .select("id, rider_id, type, content, lat, lng, created_at")
+        .eq("group_id", groupId)
+        .gt("created_at", since)
+        .order("created_at", { ascending: true })
+        .limit(50);
+      if (cancelled || !data?.length) return;
+      for (const row of data as DbMessage[]) deliver(toChat(row));
+    }, 4000);
+
     return () => {
       cancelled = true;
+      clearInterval(poll);
       supabase.removeChannel(channel);
     };
   }, [enabled, groupId, currentRiderId, toChat]);
@@ -120,6 +149,8 @@ export function useGroupMessages({ groupId, currentRiderId, riders, enabled, onA
         .single();
       if (error) throw new Error(error.message);
       const msg = toChat(data as DbMessage);
+      seenRef.current.add(msg.id);
+      if (!lastAtRef.current || msg.timestamp > lastAtRef.current) lastAtRef.current = msg.timestamp;
       setMessages(prev => (prev.some(p => p.id === msg.id) ? prev : [...prev, msg]));
     },
     [groupId, currentRiderId, toChat]

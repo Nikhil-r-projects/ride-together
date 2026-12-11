@@ -27,7 +27,7 @@ import { useVoiceGuidance } from "@/hooks/useVoiceGuidance";
 import { useRideRecorder, loadPendingRide, clearPendingRide, type FinishedRecording } from "@/hooks/useRideRecorder";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { useSettings, getSettings as getSettingsSnapshot } from "@/lib/settings";
-import { alertFeedback, unlockAudio } from "@/lib/alerts";
+import { alertFeedback, unlockAudio, askNotificationPermission, notifyInBackground } from "@/lib/alerts";
 import { buildSummary, saveRide, renameRide, fetchGroupTracks, fetchGroupEvents, type RideSummaryData } from "@/lib/ridesApi";
 import { formatDuration as formatClock } from "@/lib/rideTrack";
 import { getSavedRiderName } from "@/lib/riderAuth";
@@ -85,8 +85,11 @@ function SessionContent() {
   const [locPromptDismissed, setLocPromptDismissed] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [recExpanded, setRecExpanded] = useState(false);
+  const [sosAlert, setSosAlert] = useState<null | { name: string; detail: string; lat: number | null; lng: number | null }>(null);
+  const showChatRef = useRef(false);
   const [arrivePrompt, setArrivePrompt] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(false);
+  useEffect(() => { showChatRef.current = showChat; });
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const recorder = useRideRecorder();
@@ -283,6 +286,8 @@ function SessionContent() {
       });
       alertFeedback(isSos ? 'sos' : 'wait');
       voice.speak(isSos ? `Emergency. ${msg.senderName} needs help.` : `${msg.senderName} asked the group to wait.`, true);
+      if (isSos) setSosAlert({ name: msg.senderName, detail: medical, lat: msg.lat ?? null, lng: msg.lng ?? null });
+      void notifyInBackground(isSos ? `🚨 SOS from ${msg.senderName}` : `✋ ${msg.senderName}: wait for me`, medical || msg.content, isSos);
     } else if (msg.type === 'command') {
       toast({ title: `📣 ${msg.senderName}`, description: msg.content });
       alertFeedback('wait');
@@ -293,6 +298,10 @@ function SessionContent() {
       voice.speak(`${msg.content} reported ahead by ${msg.senderName}.`, true, true);
     } else if (msg.type === 'text' || msg.type === 'location') {
       alertFeedback('message');
+      void notifyInBackground(`💬 ${msg.senderName}`, msg.type === 'location' ? 'shared a location' : msg.content.slice(0, 120));
+      if (!showChatRef.current) {
+        toast({ title: `💬 ${msg.senderName}`, description: msg.type === 'location' ? 'shared a location — open chat' : msg.content.slice(0, 120) });
+      }
       if (getSettingsSnapshot().readAloud && recorderStatusRef.current !== 'idle') {
         voice.speak(`${msg.senderName} says: ${msg.type === 'location' ? 'shared a location' : msg.content}`, true, true);
       }
@@ -572,6 +581,14 @@ function SessionContent() {
   };
 
   const openChat = () => { setShowChat(true); markRead(); };
+  // keep sounding the SOS alarm every 3 s (up to a minute) until acknowledged
+  useEffect(() => {
+    if (!sosAlert) return;
+    let n = 0;
+    const t = setInterval(() => { if (++n > 20) clearInterval(t); else alertFeedback('sos'); }, 3000);
+    return () => clearInterval(t);
+  }, [sosAlert]);
+
   const goHome = () => { if (!isLive) clearCurrentRide(); navigate("/"); };
 
   // ---- Stay in the ride: the app reopens here; leaving is only via Profile → Exit ride ----
@@ -641,7 +658,7 @@ function SessionContent() {
   }
 
   return (
-    <div className="h-[100dvh] flex flex-col bg-background overflow-hidden safe-area-top safe-area-bottom" onPointerDownCapture={unlockAudio}>
+    <div className="h-[100dvh] flex flex-col bg-background overflow-hidden safe-area-top safe-area-bottom" onPointerDownCapture={() => { unlockAudio(); if (isLive) askNotificationPermission(); }}>
       <GroupHeader group={activeGroup} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={isLive ? () => setShowProfile(true) : goHome} onProfile={isLive ? () => setShowProfile(true) : undefined} />
 
       <div className="flex-1 relative overflow-hidden">
@@ -799,9 +816,6 @@ function SessionContent() {
               </span>
             )}
           </button>
-          <button onClick={() => setShowWaypoints(true)} aria-label="Stops" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
-            <Route className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
           {navigating && voice.supported && (
             <button onClick={voice.toggle} aria-label={voice.enabled ? "Mute voice guidance" : "Unmute voice guidance"} className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
               {voice.enabled ? <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" /> : <VolumeX className="w-4 h-4 sm:w-5 sm:h-5 text-muted-foreground" />}
@@ -887,9 +901,6 @@ function SessionContent() {
               <Crown className="w-3.5 h-3.5" /> {followLeader ? "Following" : "Follow leader"}
             </button>
           )}
-          <button onClick={() => setShowHistory(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm active:scale-95 transition-transform touch-manipulation">
-            <History className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
           {!recording && <button onClick={startRecording} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm text-primary font-medium active:scale-95 transition-transform touch-manipulation" aria-label="Start recording ride">● REC</button>}
         </div>
 
@@ -901,6 +912,24 @@ function SessionContent() {
           </div>
         )}
       </div>
+
+      {/* Incoming SOS: full-screen alarm until someone acknowledges it */}
+      {sosAlert && (
+        <div className="fixed inset-0 z-[90] bg-destructive/95 text-destructive-foreground flex flex-col items-center justify-center p-6 text-center animate-fade-in" role="alertdialog" aria-label="SOS alert">
+          <div className="text-6xl mb-3 animate-pulse">🚨</div>
+          <p className="font-display text-3xl font-bold">SOS from {sosAlert.name}</p>
+          {sosAlert.detail && <p className="mt-2 text-base opacity-90">{sosAlert.detail}</p>}
+          <div className="mt-8 w-full max-w-xs space-y-3">
+            {sosAlert.lat != null && sosAlert.lng != null && (
+              <a href={`https://www.google.com/maps/dir/?api=1&destination=${sosAlert.lat},${sosAlert.lng}`} target="_blank" rel="noopener noreferrer"
+                className="block w-full h-14 rounded-2xl bg-white text-destructive font-bold text-lg leading-[3.5rem]">
+                Go to {sosAlert.name}
+              </a>
+            )}
+            <button onClick={() => setSosAlert(null)} className="w-full h-12 rounded-2xl border-2 border-white/80 font-semibold">I've seen it</button>
+          </div>
+        </div>
+      )}
 
       {/* Arrived at the destination: offer to finish the ride */}
       {arrivePrompt && (

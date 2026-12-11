@@ -1,6 +1,6 @@
 /* Ride Together service worker — app shell offline + map tile cache.
    Live data (Supabase, routing, search, weather) is never cached. */
-const VERSION = "rt-v2";
+const VERSION = "rt-v3";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const TILES = `${VERSION}-tiles`;
@@ -86,4 +86,14 @@ self.addEventListener("fetch", (event) => {
       })
     );
   }
+});
+
+// Tapping an SOS / chat notification brings the ride back on screen
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of all) { if ("focus" in c) return c.focus(); }
+    return self.clients.openWindow("/");
+  })());
 });
