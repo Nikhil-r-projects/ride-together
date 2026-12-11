@@ -285,7 +285,7 @@ const Index = () => {
           <FeatureItem icon={<Zap className="w-5 h-5" />} label="Works offline" />
         </div>
         <p className="text-center text-[11px] text-muted-foreground mt-6">Free · no sign-up · your location is shared only with your ride</p>
-          {/android/i.test(navigator.userAgent) && !document.referrer.startsWith("android-app://") && (
+          {/android/i.test(navigator.userAgent) && !/RideTogetherApp/.test(navigator.userAgent) && !document.referrer.startsWith("android-app://") && (
             <p className="text-center mt-2"><a href="/RideTogether.apk" download className="text-xs text-primary underline">Get the Android app (APK)</a></p>
           )}
           <p className="hidden"></p>

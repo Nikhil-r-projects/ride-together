@@ -45,6 +45,6 @@ jobs:
           name: Ride Together — Android app
           body: |
             Install: download RideTogether.apk on your Android phone and open it (allow "Install unknown apps" for your browser).
-            The app opens the live Ride Together site full-screen, so it updates by itself whenever new code is pushed — no need to reinstall.
+            Real Android app: full screen, keeps sharing GPS with the screen off during a ride, and updates itself whenever new code is pushed.
           files: RideTogether.apk
           make_latest: true

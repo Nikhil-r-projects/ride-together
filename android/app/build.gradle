@@ -1,11 +1,13 @@
 plugins { id 'com.android.application' }
 
-// The app is a Trusted Web Activity: it opens the live site full-screen in Chrome,
-// so every push to GitHub (deployed by Vercel) updates the app without a new APK.
+// Native Android app: a full-screen WebView of the live site (so every push to GitHub,
+// deployed by Vercel, updates the app without a new APK) plus native background GPS
+// (a foreground service) so riders keep sharing location with the screen off.
 def siteHost = "ride-together-app-gules.vercel.app"
 def versionCodeFromCi = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
 
 android {
+    buildFeatures { buildConfig true }
     namespace 'app.ridetogether.twa'
     compileSdk 34
     defaultConfig {
@@ -14,9 +16,10 @@ android {
         targetSdk 34
         versionCode versionCodeFromCi
         versionName "1.0.${versionCodeFromCi}"
-        manifestPlaceholders = [hostName: siteHost, launchUrl: "https://${siteHost}/"]
+        manifestPlaceholders = [hostName: siteHost]
         resValue "string", "app_name", "Ride Together"
-        resValue "string", "asset_statements", """[{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "web", "site": "https://${siteHost}" } }]"""
+        buildConfigField "String", "SITE_URL", "\"https://${siteHost}/\""
+        buildConfigField "String", "SITE_HOST", "\"${siteHost}\""
     }
     // A fixed debug key (like React Native ships) so every build has the same signature:
     // updates install over the old app, and the site's assetlinks.json can verify it,
@@ -39,5 +42,5 @@ android {
 }
 
 dependencies {
-    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
 }

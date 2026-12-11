@@ -13,6 +13,7 @@ import { WeatherWidget } from "@/components/WeatherWidget";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { ProfilePanel } from "@/components/ProfilePanel";
 import { setCurrentRide, clearCurrentRide } from "@/lib/currentRide";
+import { nativeStartTracking, nativeStopTracking } from "@/lib/native";
 import { supabase } from "@/integrations/supabase/client";
 import { GroupChat } from "@/components/GroupChat";
 import { RideSummary } from "@/components/RideSummary";
@@ -607,7 +608,7 @@ function SessionContent() {
     let hiddenAt: number | null = null;
     const onVis = () => {
       if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
-      if (hiddenAt && Date.now() - hiddenAt > 20000) {
+      if (hiddenAt && Date.now() - hiddenAt > 20000 && !/RideTogetherApp/.test(navigator.userAgent)) {
         const mins = Math.max(1, Math.round((Date.now() - hiddenAt) / 60000));
         toast({
           title: `📍 Location was paused for ${mins} min`,
@@ -632,6 +633,12 @@ function SessionContent() {
   const goHome = () => { if (!isLive) clearCurrentRide(); navigate("/"); };
 
   // ---- Stay in the ride: the app reopens here; leaving is only via Profile → Exit ride ----
+  // In the Android app: keep GPS + sharing running with the screen off for the whole ride
+  useEffect(() => {
+    if (isLive && groupId) nativeStartTracking(activeGroup.name);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, groupId]);
+
   useEffect(() => {
     if (isLive && groupId) setCurrentRide({ groupId, name: activeGroup.name, code: activeGroup.code });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -664,6 +671,7 @@ function SessionContent() {
       }
     } catch { /* still leave locally */ }
     clearCurrentRide();
+    nativeStopTracking();
     setShowProfile(false);
     toast({ title: mode === "end" ? "Ride ended" : "You left the ride", description: recording ? "Your ride is saved in Your rides." : undefined });
     navigate("/", { replace: true });

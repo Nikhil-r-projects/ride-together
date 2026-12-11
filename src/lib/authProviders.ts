@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { isNativeApp, nativeOpenExternal, NATIVE_AUTH_REDIRECT } from "@/lib/native";
 
 export interface AuthProviders {
   google: boolean;
@@ -47,6 +48,16 @@ export function useAccount() {
 }
 
 export async function signInWithGoogle() {
+  if (isNativeApp()) {
+    // Google doesn't allow sign-in inside an app's web view: do it in Chrome, then Google
+    // sends the rider back into the app (ridetogether://auth-callback), which finishes login.
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: NATIVE_AUTH_REDIRECT, skipBrowserRedirect: true },
+    });
+    if (error) throw error;
+    if (data?.url && nativeOpenExternal(data.url)) return;
+  }
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: { redirectTo: window.location.origin + "/" },

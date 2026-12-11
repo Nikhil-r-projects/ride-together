@@ -80,6 +80,8 @@ export function useGeolocation(enableHighAccuracy = true) {
 
   const watchIdRef = useRef<number | null>(null);
   const lastFixRef = useRef<{ lat: number; lng: number; t: number } | null>(null);
+  const positionHandlerRef = useRef<((p: GeolocationPosition) => void) | null>(null);
+  const lastNativeRef = useRef(0);
   const courseRef = useRef<number | null>(null);
   const compassRef = useRef<number | null>(null);
   const speedRef = useRef<number>(0);
@@ -104,8 +106,7 @@ export function useGeolocation(enableHighAccuracy = true) {
     if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
     setState(prev => ({ ...prev, loading: true, error: null }));
 
-    const id = navigator.geolocation.watchPosition(
-      (position) => {
+    const onPosition = (position: GeolocationPosition) => {
         const { latitude, longitude, accuracy } = position.coords;
         const t = position.timestamp;
         const last = lastFixRef.current;
@@ -153,8 +154,14 @@ export function useGeolocation(enableHighAccuracy = true) {
           loading: false,
           permissionState: 'granted',
         }));
-      },
+      };
+    positionHandlerRef.current = onPosition;
+
+    const id = navigator.geolocation.watchPosition(
+      onPosition,
       (error) => {
+        // inside the Android app the native GPS keeps feeding us, so ignore web GPS hiccups
+        if (Date.now() - lastNativeRef.current < 15000) return;
         setState(prev => ({
           ...prev,
           error: getErrorMessage(error),
@@ -181,6 +188,26 @@ export function useGeolocation(enableHighAccuracy = true) {
     startTracking();
     return () => stopTracking();
   }, [startTracking, stopTracking]);
+
+  // Inside the Ride Together Android app, the phone's native GPS (which keeps running with the
+  // screen off) sends fixes as "native-location" events — feed them through the same pipeline.
+  useEffect(() => {
+    const onNative = (e: Event) => {
+      const d = (e as CustomEvent).detail as { lat: number; lng: number; accuracy?: number; speed?: number | null; heading?: number | null; altitude?: number | null; time?: number };
+      if (!d || typeof d.lat !== "number") return;
+      lastNativeRef.current = Date.now();
+      positionHandlerRef.current?.({
+        coords: {
+          latitude: d.lat, longitude: d.lng, accuracy: d.accuracy ?? 10,
+          speed: d.speed ?? null, heading: d.heading ?? null, altitude: d.altitude ?? null,
+          altitudeAccuracy: null,
+        },
+        timestamp: d.time ?? Date.now(),
+      } as unknown as GeolocationPosition);
+    };
+    window.addEventListener("native-location", onNative);
+    return () => window.removeEventListener("native-location", onNative);
+  }, []);
 
   // Follow permission changes (e.g. user grants in browser settings)
   useEffect(() => {

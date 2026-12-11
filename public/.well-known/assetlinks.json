@@ -1,8 +1,0 @@
-[{
-  "relation": ["delegate_permission/common.handle_all_urls"],
-  "target": {
-    "namespace": "android_app",
-    "package_name": "app.ridetogether.twa",
-    "sha256_cert_fingerprints": ["96:F2:49:9B:B4:61:55:62:0F:76:2E:18:DA:CB:6A:F9:DF:DF:AC:94:F9:5B:1D:5C:2A:7E:22:5C:83:32:0B:B5"]
-  }
-}]
