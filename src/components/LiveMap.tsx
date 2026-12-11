@@ -473,13 +473,18 @@ export function LiveMap({
       }
       const el = marker.getElement();
       el.classList.toggle("rt-me", isMe);
-      el.classList.toggle("rt-offline", !rider.stats.isOnline);
+      // no position for 2+ minutes (app closed / phone locked / no signal): grey it out and say how old
+      const ageMin = Math.floor((Date.now() - rider.location.timestamp) / 60000);
+      const stale = !isMe && ageMin >= 2;
+      el.classList.toggle("rt-offline", !rider.stats.isOnline || stale);
       el.classList.toggle("rt-has-heading", isMe ? heading != null : rider.location.speed > 2);
       el.dataset.heading = String(isMe ? heading ?? 0 : rider.location.heading || 0);
       (el.querySelector(".rt-dot") as HTMLElement).textContent = isMe ? "" : rider.name.charAt(0).toUpperCase();
       (el.querySelector(".rt-label") as HTMLElement).textContent = isMe
         ? ""
-        : `${rider.name} · ${Math.round(rider.location.speed)} km/h`;
+        : stale
+          ? `${rider.name} · last seen ${ageMin < 60 ? `${ageMin} min` : `${Math.floor(ageMin / 60)} h`} ago`
+          : `${rider.name} · ${Math.round(rider.location.speed)} km/h`;
       marker.setLngLat([rider.location.lng, rider.location.lat]);
       marker.getPopup()?.setHTML(
         `<div class="rt-popup"><strong>${esc(rider.name)}</strong><br/>` +

@@ -600,6 +600,27 @@ function SessionContent() {
   };
 
   const openChat = () => { setShowChat(true); markRead(); };
+  // Phones stop sharing GPS while the app is in the background (browser rule). Tell the rider
+  // when they come back so they know the crew lost them for a while.
+  useEffect(() => {
+    if (!isLive) return;
+    let hiddenAt: number | null = null;
+    const onVis = () => {
+      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+      if (hiddenAt && Date.now() - hiddenAt > 20000) {
+        const mins = Math.max(1, Math.round((Date.now() - hiddenAt) / 60000));
+        toast({
+          title: `📍 Location was paused for ${mins} min`,
+          description: "Your crew can only see you while Ride Together is open on screen. Keep it open during the ride.",
+        });
+      }
+      hiddenAt = null;
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive]);
+
   // keep sounding the SOS alarm every 3 s (up to a minute) until acknowledged
   useEffect(() => {
     if (!sosAlert) return;

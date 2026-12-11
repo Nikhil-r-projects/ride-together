@@ -416,3 +416,6 @@
    A "position: relative" on a marker root puts it in normal page flow, which shifts every
    marker by a fixed number of pixels — they then look misplaced as you zoom in and out. */
 .maplibregl-marker { position: absolute !important; top: 0 !important; left: 0 !important; }
+/* stale riders: faded so nobody mistakes an old position for a live one */
+.rt-rider.rt-offline { opacity: 0.55; filter: grayscale(1); }
+.rt-far .rt-rider.rt-offline .rt-label { display: none; }

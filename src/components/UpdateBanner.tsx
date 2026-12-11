@@ -12,7 +12,13 @@ export function UpdateBanner() {
 
   // Not recording a ride? Update straight away so every phone in the crew runs the same version.
   useEffect(() => {
-    if (updateReady && !riding) void applyUpdate();
+    if (!updateReady) return;
+    if (!riding) { void applyUpdate(); return; }
+    // During a ride: update the next time the app comes back on screen (the recording
+    // is saved on the phone and resumes), so no phone in the crew stays on an old version.
+    const onVisible = () => { if (document.visibilityState === "visible") void applyUpdate(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [updateReady, riding, applyUpdate]);
 
   if (!updateReady || dismissed || !riding) return null;
