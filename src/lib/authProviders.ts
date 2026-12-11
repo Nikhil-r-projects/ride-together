@@ -47,7 +47,7 @@ export function useAccount() {
   return { account, name, avatar };
 }
 
-export async function signInWithGoogle() {
+export async function signInWithGoogle(returnPath = "/") {
   if (isNativeApp()) {
     // Google doesn't allow sign-in inside an app's web view: do it in Chrome, then Google
     // sends the rider back into the app (ridetogether://auth-callback), which finishes login.
@@ -60,7 +60,7 @@ export async function signInWithGoogle() {
   }
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "google",
-    options: { redirectTo: window.location.origin + "/" },
+    options: { redirectTo: window.location.origin + returnPath },
   });
   if (error) throw error;
 }
