@@ -408,3 +408,6 @@
 @media (prefers-reduced-motion: reduce) {
   .wrapped-enter, .wrapped-pop, .wrapped-rise, .rt-shimmer { animation: none !important; }
 }
+
+/* zoomed out: hide rider name tags (tap a rider for details) */
+.rt-far .rt-rider .rt-label { display: none; }

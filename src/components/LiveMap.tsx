@@ -16,6 +16,8 @@ export interface PickedPlace {
 interface LiveMapProps {
   /** extra buttons at the bottom of the left control column (e.g. SOS) */
   leftSlot?: ReactNode;
+  /** the destination is a rider (follow mode) — their own marker is the target, so no pin */
+  destinationIsRider?: boolean;
   riders: Rider[];
   currentUserId: string;
   followMode: boolean;
@@ -172,6 +174,7 @@ function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 // ---------------------------------------------------------------------------
 export function LiveMap({
   leftSlot,
+  destinationIsRider,
   riders,
   currentUserId,
   followMode,
@@ -268,6 +271,10 @@ export function LiveMap({
       }
     });
     map.on("rotate", () => setBearing(map.getBearing()));
+    // name tags only when zoomed in enough to read them — zoomed out they pile on top of each other
+    const syncLabels = () => map.getContainer().classList.toggle("rt-far", map.getZoom() < 14);
+    map.on("zoom", syncLabels);
+    map.on("load", syncLabels);
 
     // A user gesture (not our own camera moves) stops following, like Google Maps
     map.on("dragstart", (e) => {
@@ -475,6 +482,25 @@ export function LiveMap({
     riderMarkers.current.forEach((m, id) => {
       if (!seen.has(id)) { m.remove(); riderMarkers.current.delete(id); }
     });
+
+    // riders parked together (< 25 m) would stack into one blob: fan them out in a small ring
+    const placed = riders.filter(r => hasLocation(r) && r.id !== currentUserId);
+    const groups: Rider[][] = [];
+    for (const r of placed) {
+      const g = groups.find(gr => distanceKm(gr[0].location, r.location) < 0.025);
+      if (g) g.push(r); else groups.push([r]);
+    }
+    for (const g of groups) {
+      g.sort((a, b) => a.id.localeCompare(b.id)); // stable order so markers don't swap
+      g.forEach((r, i) => {
+        const m = riderMarkers.current.get(r.id);
+        if (!m) return;
+        if (g.length === 1) { m.setOffset([0, 0]); return; }
+        const ang = (2 * Math.PI * i) / g.length - Math.PI / 2;
+        const rad = 20 + 4 * g.length;
+        m.setOffset([Math.round(Math.cos(ang) * rad), Math.round(Math.sin(ang) * rad)]);
+      });
+    }
     updateArrowRotations();
   }, [riders, currentUserId, heading, updateArrowRotations]);
 
@@ -500,11 +526,17 @@ export function LiveMap({
       );
     });
 
-    if (destination) {
-      const el = pinElement("#dc2626", `<div class="rt-pin-label">${esc(destination.address || "Destination")}</div>`);
-      staticMarkers.current.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([destination.lng, destination.lat]).addTo(map));
+    if (destination && !destinationIsRider) {
+      // pin only (no floating label): the name lives in a tap popup so it can't drift off the pin
+      const el = pinElement("#dc2626");
+      staticMarkers.current.push(
+        new maplibregl.Marker({ element: el, anchor: "bottom" })
+          .setLngLat([destination.lng, destination.lat])
+          .setPopup(new maplibregl.Popup({ offset: 40, closeButton: false }).setHTML(`<div class="rt-popup"><strong>${esc(destination.address || "Destination")}</strong></div>`))
+          .addTo(map)
+      );
     }
-  }, [waypoints, destination]);
+  }, [waypoints, destination, destinationIsRider]);
 
   useEffect(() => {
     const map = mapRef.current;

@@ -126,19 +126,22 @@ function SessionContent() {
   );
   const activeGroup = group || mockGroup;
 
-  // "Follow leader": guide this rider to the leader's live position. Rounded to ~500 m
-  // so we re-route as the leader moves without hammering the routing server.
+  // "Follow leader": guide this rider to the leader's exact position. The target only moves
+  // once the leader has gone 300 m from it, so we re-route sensibly without hammering the server.
   const leaderRider = isLive && !isLeader
     ? riders.find(r => r.id === activeGroup.leaderId && (r.location.lat !== 0 || r.location.lng !== 0))
     : undefined;
-  const followLat = leaderRider ? Math.round(leaderRider.location.lat * 200) / 200 : null;
-  const followLng = leaderRider ? Math.round(leaderRider.location.lng * 200) / 200 : null;
-  const followDest = useMemo(
-    () => (followLeader && followLat != null && followLng != null && leaderRider
-      ? { lat: followLat, lng: followLng, address: `${leaderRider.name} (leader)` }
-      : null),
+  const [followTarget, setFollowTarget] = useState<{ lat: number; lng: number } | null>(null);
+  useEffect(() => {
+    if (!followLeader || !leaderRider) { if (followTarget) setFollowTarget(null); return; }
+    const here = { lat: leaderRider.location.lat, lng: leaderRider.location.lng };
+    if (!followTarget || haversine(followTarget, here) > 300) setFollowTarget(here);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [followLeader, followLat, followLng, leaderRider?.name]
+  }, [followLeader, leaderRider?.location.lat, leaderRider?.location.lng]);
+  const followDest = useMemo(
+    () => (followTarget && leaderRider ? { lat: followTarget.lat, lng: followTarget.lng, address: `${leaderRider.name} (leader)` } : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [followTarget, leaderRider?.name]
   );
 
   // Following the leader: go where the leader is going (their destination), or to the leader
@@ -681,6 +684,7 @@ function SessionContent() {
           onToggleFollow={() => setFollowMode(!followMode)} 
           heading={geolocation.heading} 
           destination={destination} 
+          destinationIsRider={!!followDest && destination === followDest}
           waypoints={waypoints} 
           routeGeometry={route?.geometry ?? null}
           className="absolute inset-0"
