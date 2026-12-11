@@ -84,6 +84,8 @@ function SessionContent() {
   const [showSettings, setShowSettings] = useState(false);
   const [locPromptDismissed, setLocPromptDismissed] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [recExpanded, setRecExpanded] = useState(false);
+  const [arrivePrompt, setArrivePrompt] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(false);
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -194,7 +196,10 @@ function SessionContent() {
     // arrival
     if (haversine(userPos, destination) < 40 && arrivedFor.current !== routeKey) {
       arrivedFor.current = routeKey;
-      toast({ title: "🏁 You've arrived", description: destination.address });
+      // reaching the leader (follow mode, no destination) isn't the end of the ride
+      const realDestination = !(followLeader && !activeGroup.destination);
+      if (realDestination && recorder.status !== 'idle') setArrivePrompt(destination.address || "your destination");
+      else toast({ title: realDestination ? "🏁 You've arrived" : "🏁 You've caught up with the leader", description: realDestination ? destination.address : undefined });
       return;
     }
     if (!progress || !route) return;
@@ -708,8 +713,18 @@ function SessionContent() {
               <span className="text-xs">{syncStatus === 'offline' ? 'Offline' : 'Syncing'}{queuedPoints > 0 ? ` · ${queuedPoints} saved` : ''}</span>
             </div>
           )}
-          {recording && (
-            <div className="glass-card pl-3 pr-1 py-1 flex items-center gap-2 pointer-events-auto">
+          {recording && !recExpanded && (
+            <button
+              onClick={() => { setRecExpanded(true); window.setTimeout(() => setRecExpanded(false), 6000); }}
+              className="glass-card h-7 px-2 flex items-center gap-1.5 pointer-events-auto"
+              aria-label="Show ride stats"
+            >
+              <span className={`w-2 h-2 rounded-full bg-destructive ${recorder.status === 'recording' ? 'animate-pulse' : 'opacity-40'}`} />
+              <span className="text-[10px] font-bold tracking-wider text-muted-foreground">{recorder.status === 'recording' ? 'REC' : 'PAUSED'}</span>
+            </button>
+          )}
+          {recording && recExpanded && (
+            <div className="glass-card pl-3 pr-1 py-1 flex items-center gap-2 pointer-events-auto animate-fade-in">
               <span className={`w-2.5 h-2.5 rounded-full bg-destructive ${recorder.status === 'recording' ? 'animate-pulse' : 'opacity-40'}`} />
               <span className="text-xs font-semibold tabular-nums">
                 {formatClock(recorder.live.elapsedS)} · {recorder.live.distanceKm.toFixed(1)} km
@@ -721,8 +736,8 @@ function SessionContent() {
               >
                 {recorder.status === 'recording' ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
               </button>
-              <button onClick={stopRecording} className="h-7 px-2.5 rounded-full bg-destructive text-destructive-foreground text-xs font-semibold flex items-center gap-1" aria-label="Finish ride">
-                <Flag className="w-3 h-3" /> Finish
+              <button onClick={() => setRecExpanded(false)} className="w-7 h-7 rounded-full bg-secondary flex items-center justify-center" aria-label="Hide ride stats">
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -888,6 +903,20 @@ function SessionContent() {
           </div>
         )}
       </div>
+
+      {/* Arrived at the destination: offer to finish the ride */}
+      {arrivePrompt && (
+        <div className="fixed inset-x-3 bottom-28 z-40 glass-card p-4 border border-primary/40 shadow-2xl animate-slide-up" role="dialog" aria-label="Arrived">
+          <p className="font-display text-lg font-bold">🏁 You've arrived</p>
+          <p className="text-sm text-muted-foreground truncate">{arrivePrompt}</p>
+          <div className="mt-3 flex gap-2">
+            <button onClick={() => setArrivePrompt(null)} className="flex-1 h-11 rounded-xl bg-secondary font-medium">Keep riding</button>
+            <button onClick={() => { setArrivePrompt(null); stopRecording(); }} className="flex-1 h-11 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2">
+              <Flag className="w-4 h-4" /> Finish ride
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modals */}
       {showNavSearch && <NavigationSearch onSelectDestination={handleSelectDestination} onGoToLocation={() => { toast({ title: "Centering..." }); setFollowMode(true); setShowNavSearch(false); }} onClose={() => setShowNavSearch(false)} userLocation={userPos} />}
