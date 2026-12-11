@@ -354,7 +354,13 @@ export function LiveMap({
     const map = mapRef.current;
     if (!map || styleVersion === 0) return;
 
-    const firstSymbol = map.getStyle().layers?.find(l => l.type === "symbol")?.id;
+    // Draw the route above every road, bridge, flyover and 3D building, and only under the
+    // place/road name labels. (Using the style's *first* label layer put it under bridges —
+    // the route then looked broken wherever it crossed a flyover.)
+    const layers = map.getStyle().layers || [];
+    let lastGeom = -1;
+    layers.forEach((l, i) => { if ((l.type === "line" || l.type === "fill" || l.type === "fill-extrusion") && !l.id.startsWith("rt-")) lastGeom = i; });
+    const firstSymbol = layers.slice(lastGeom + 1).find(l => l.type === "symbol" && !l.id.startsWith("rt-"))?.id;
     const add = (layer: maplibregl.AddLayerObject) => { if (!map.getLayer(layer.id)) map.addLayer(layer, firstSymbol); };
 
     for (const id of ["rt-accuracy", "rt-route", "rt-route-straight"]) {
@@ -388,7 +394,7 @@ export function LiveMap({
     const existing = map.getStyle().layers?.filter(l => l.type === "fill-extrusion").map(l => l.id) ?? [];
 
     if (want && existing.length === 0 && map.getSource("openmaptiles")) {
-      const firstSymbol = map.getStyle().layers?.find(l => l.type === "symbol")?.id;
+      const below = map.getLayer("rt-route-casing") ? "rt-route-casing" : map.getLayer("rt-route") ? "rt-route" : map.getStyle().layers?.find(l => l.type === "symbol")?.id;
       map.addLayer({
         id: "rt-3d-buildings",
         type: "fill-extrusion",
@@ -401,7 +407,7 @@ export function LiveMap({
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
           "fill-extrusion-opacity": 0.75,
         },
-      }, firstSymbol);
+      }, below);
     }
     for (const id of existing) {
       map.setLayoutProperty(id, "visibility", want ? "visible" : "none");
@@ -499,20 +505,29 @@ export function LiveMap({
     });
 
     // riders parked together (< 25 m) would stack into one blob: fan them out in a small ring
+    // Your own dot always sits exactly where you are; riders next to you ring around it.
+    const me = riders.find(r => r.id === currentUserId && hasLocation(r));
     const placed = riders.filter(r => hasLocation(r) && r.id !== currentUserId);
-    const groups: Rider[][] = [];
+    const groups: { anchoredOnMe: boolean; list: Rider[] }[] = [];
     for (const r of placed) {
-      const g = groups.find(gr => distanceKm(gr[0].location, r.location) < 0.025);
-      if (g) g.push(r); else groups.push([r]);
+      if (me && distanceKm(me.location, r.location) < 0.025) {
+        let g = groups.find(x => x.anchoredOnMe);
+        if (!g) { g = { anchoredOnMe: true, list: [] }; groups.push(g); }
+        g.list.push(r);
+        continue;
+      }
+      const g = groups.find(gr => !gr.anchoredOnMe && distanceKm(gr.list[0].location, r.location) < 0.025);
+      if (g) g.list.push(r); else groups.push({ anchoredOnMe: false, list: [r] });
     }
-    for (const g of groups) {
-      g.sort((a, b) => a.id.localeCompare(b.id)); // stable order so markers don't swap
-      g.forEach((r, i) => {
+    for (const { anchoredOnMe, list } of groups) {
+      list.sort((a, b) => a.id.localeCompare(b.id)); // stable order so markers don't swap
+      const n = list.length;
+      list.forEach((r, i) => {
         const m = riderMarkers.current.get(r.id);
         if (!m) return;
-        if (g.length === 1) { m.setOffset([0, 0]); return; }
-        const ang = (2 * Math.PI * i) / g.length - Math.PI / 2;
-        const rad = 20 + 4 * g.length;
+        if (n === 1 && !anchoredOnMe) { m.setOffset([0, 0]); return; }
+        const ang = (2 * Math.PI * i) / n - Math.PI / 2;
+        const rad = anchoredOnMe ? 34 + 4 * n : 20 + 4 * n;
         m.setOffset([Math.round(Math.cos(ang) * rad), Math.round(Math.sin(ang) * rad)]);
       });
     }
