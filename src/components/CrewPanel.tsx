@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { X, Copy, Check, Users, Signal, SignalZero, Battery, Navigation, Fuel, Coffee, Gauge, ShieldAlert, Flag, MapPin, Route, Crown } from "lucide-react";
+import { X, Copy, Check, Users, Signal, SignalZero, WifiOff, Battery, Navigation, Fuel, Coffee, Gauge, ShieldAlert, Flag, MapPin, Route, Crown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { haversine } from "@/lib/navigation";
 import type { Rider } from "@/types";
@@ -121,7 +121,7 @@ export function CrewPanel({ riders, currentUserId, isLeader, isLive, groupName, 
         <div className="grid grid-cols-3 gap-2">
           <Stat label="Riding" value={`${online}/${riders.length}`} icon={<Users className="w-4 h-4" />} />
           <Stat label="Group spread" value={ordered.length >= 2 ? fmtKm(spread) : "—"} icon={<Route className="w-4 h-4" />} warn={spread > 2000} />
-          <Stat label="No signal" value={String(stale.length)} icon={<SignalZero className="w-4 h-4" />} warn={stale.length > 0} />
+          <Stat label="No signal" value={String(stale.length)} icon={<WifiOff className="w-4 h-4" />} warn={stale.length > 0} />
         </div>
         {spread > 2000 && (
           <p className="text-xs rounded-lg bg-warning/15 border border-warning/40 px-3 py-2">
