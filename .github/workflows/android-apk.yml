@@ -26,6 +26,16 @@ jobs:
         run: gradle assembleDebug --no-daemon
       - name: Rename
         run: cp android/app/build/outputs/apk/debug/app-debug.apk RideTogether.apk
+      - name: Store the APK on the android-build branch
+        run: |
+          mkdir -p /tmp/out && cp RideTogether.apk /tmp/out/
+          cd /tmp/out
+          git init -q -b android-build
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add RideTogether.apk
+          git commit -qm "APK build ${{ github.run_number }} [skip ci]"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" android-build
       - uses: actions/upload-artifact@v4
         with: { name: RideTogether-apk, path: RideTogether.apk }
       - name: Publish release
