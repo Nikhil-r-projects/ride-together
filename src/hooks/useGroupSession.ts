@@ -280,7 +280,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
         eta: wp.eta || undefined
       }));
 
-      setGroup({
+      const groupObj: Group = {
         id: groupData.id,
         name: groupData.name,
         code: groupData.code,
@@ -295,12 +295,33 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
         riders: Array.from(ridersMap.values()),
         createdAt: new Date(groupData.created_at).getTime(),
         waypoints
-      });
+      };
+      setGroup(groupObj);
+      // keep a copy so the ride still opens with no internet (dead zones, tunnels, ghats)
+      try {
+        localStorage.setItem(`ride-together:snapshot:${groupData.id}`, JSON.stringify({
+          group: groupObj, riders: Array.from(ridersMap.values()), membership: membershipData, riderId, savedAt: Date.now(),
+        }));
+      } catch { /* storage full */ }
 
       setLoading(false);
     } catch (err) {
       console.error('Error fetching group data:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load group data');
+      // Offline? Open the ride from the last saved copy instead of an error screen
+      const gid = groupId;
+      const snap = gid ? (() => { try { return JSON.parse(localStorage.getItem(`ride-together:snapshot:${gid}`) || 'null'); } catch { return null; } })() : null;
+      if (snap?.group && snap?.membership) {
+        if (!silent) {
+          setGroup(snap.group);
+          setRiders(new Map((snap.riders as Rider[]).map(r => [r.id, r])));
+          setMembership(snap.membership);
+          setCurrentRiderId(snap.riderId);
+          setResolvedGroupId(snap.group.id);
+        }
+        setLoading(false);
+        return;
+      }
+      if (!silent) setError(err instanceof Error ? err.message : 'Failed to load group data');
       setLoading(false);
     }
   }, [groupId, groupCode]);
