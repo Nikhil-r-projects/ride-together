@@ -1,11 +1,10 @@
 # Ride day checklist
 
 ## One-time setup (before the ride)
-1. In Supabase → SQL Editor, run every file in `supabase/migrations/` that hasn't been run yet, oldest first
-   (`20261203…complete_ride_features.sql`, then `20261208…rides_and_hardening.sql`).
-2. Supabase → Authentication → Sign In / Providers → enable **Allow anonymous sign-ins**.
-3. `npm install`, commit the updated lock file, deploy (Vercel / Netlify / Lovable).
-4. Open the Supabase project the day before — free projects pause after a week without use.
+1. Database: the Supabase project **"ride"** is already set up (all tables, security rules and realtime) — nothing to run.
+2. Supabase → Authentication → Sign In / Providers → **Allow anonymous sign-ins** must be ON.
+3. Deploy (Vercel / Netlify free). The app already points at the "ride" project via `.env`.
+4. Open the app the day before — free Supabase projects pause after a week without use.
 
 ## Each rider's phone (2 minutes)
 - Open the link in **Chrome (Android)** or **Safari (iPhone)** → allow **Location**.
