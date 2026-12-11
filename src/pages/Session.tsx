@@ -79,6 +79,7 @@ function SessionContent() {
   const [showRiderList, setShowRiderList] = useState(false);
   const [showNavSearch, setShowNavSearch] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [locPromptDismissed, setLocPromptDismissed] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -595,13 +596,16 @@ function SessionContent() {
         </SectionBoundary>
 
         {/* Location error overlay */}
-        {hasLocationError && geolocation.permissionState === 'denied' && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
+        {hasLocationError && geolocation.permissionState === 'denied' && !locPromptDismissed && (
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background/80 backdrop-blur-sm p-4">
             <LocationPermissionPrompt
               error={geolocation.error}
               permissionState={geolocation.permissionState}
               onRetry={geolocation.retry}
             />
+            <button onClick={() => setLocPromptDismissed(true)} className="text-sm text-muted-foreground underline">
+              Continue without my location
+            </button>
           </div>
         )}
 
