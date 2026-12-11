@@ -11,6 +11,9 @@ import { QuickActions } from "@/components/QuickActions";
 import { NavigationSearch } from "@/components/NavigationSearch";
 import { WeatherWidget } from "@/components/WeatherWidget";
 import { SettingsPanel } from "@/components/SettingsPanel";
+import { ProfilePanel } from "@/components/ProfilePanel";
+import { setCurrentRide, clearCurrentRide } from "@/lib/currentRide";
+import { supabase } from "@/integrations/supabase/client";
 import { GroupChat } from "@/components/GroupChat";
 import { RideSummary } from "@/components/RideSummary";
 import { SectionBoundary } from "@/components/ErrorBoundary";
@@ -80,6 +83,7 @@ function SessionContent() {
   const [showNavSearch, setShowNavSearch] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [locPromptDismissed, setLocPromptDismissed] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -255,12 +259,18 @@ function SessionContent() {
     : destination && userPos ? haversine(userPos, destination) / 1000 : 0;
 
   // ---- Chat + alerts -------------------------------------------------------
+  const ridersRef = useRef(riders);
+  ridersRef.current = riders;
   const handleIncomingAlert = useCallback((msg: ChatMessage) => {
     if (msg.type === 'sos' || msg.type === 'wait_for_me') {
       const isSos = msg.type === 'sos';
+      const who = ridersRef.current.find(r => r.id === msg.senderId);
+      const medical = isSos && who
+        ? [who.bloodGroup && `Blood ${who.bloodGroup}`, who.emergencyPhone && `Emergency: ${who.emergencyName || ''} ${who.emergencyPhone}`].filter(Boolean).join(' · ')
+        : '';
       toast({
         title: isSos ? `🚨 SOS from ${msg.senderName}` : `✋ ${msg.senderName} asked the group to wait`,
-        description: msg.lat != null && msg.lng != null ? `${msg.content} · tap the chat to see their location` : msg.content,
+        description: [msg.lat != null && msg.lng != null ? `${msg.content} · tap the chat to see their location` : msg.content, medical].filter(Boolean).join(' — '),
         variant: isSos ? "destructive" : "default",
       });
       alertFeedback(isSos ? 'sos' : 'wait');
@@ -554,7 +564,45 @@ function SessionContent() {
   };
 
   const openChat = () => { setShowChat(true); markRead(); };
-  const goHome = () => navigate("/");
+  const goHome = () => { if (!isLive) clearCurrentRide(); navigate("/"); };
+
+  // ---- Stay in the ride: the app reopens here; leaving is only via Profile → Exit ride ----
+  useEffect(() => {
+    if (isLive && groupId) setCurrentRide({ groupId, name: activeGroup.name, code: activeGroup.code });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, groupId, activeGroup.name, activeGroup.code]);
+
+  useEffect(() => {
+    if (!isLive) return;
+    // phone back button / swipe-back opens the profile instead of leaving the ride
+    window.history.pushState({ rideGuard: true }, "");
+    const onPop = () => {
+      window.history.pushState({ rideGuard: true }, "");
+      setShowProfile(true);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [isLive]);
+
+  const exitRide = async (mode: "leave" | "end") => {
+    if (recording) {
+      const rec = recorder.stop();
+      if (rec) { try { await finishRide(rec); } catch { /* kept locally, saved next time */ } }
+    }
+    try {
+      if (mode === "end" && groupId) {
+        await supabase.from("groups").update({ status: "completed" }).eq("id", groupId);
+        await send("🏁 The leader ended the ride. Ride safe!", "text").catch(() => {});
+      } else if (groupId && currentRiderId) {
+        await send("👋 left the ride", "text").catch(() => {});
+        await supabase.from("group_memberships").delete().eq("group_id", groupId).eq("rider_id", currentRiderId);
+      }
+    } catch { /* still leave locally */ }
+    clearCurrentRide();
+    setShowProfile(false);
+    toast({ title: mode === "end" ? "Ride ended" : "You left the ride", description: recording ? "Your ride is saved in Your rides." : undefined });
+    navigate("/", { replace: true });
+  };
 
   if (loading) {
     return (
@@ -586,7 +634,7 @@ function SessionContent() {
 
   return (
     <div className="h-[100dvh] flex flex-col bg-background overflow-hidden safe-area-top safe-area-bottom" onPointerDownCapture={unlockAudio}>
-      <GroupHeader group={activeGroup} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={goHome} />
+      <GroupHeader group={activeGroup} onShareCode={handleShareCode} onSettings={() => setShowSettings(true)} onBack={isLive ? () => setShowProfile(true) : goHome} onProfile={isLive ? () => setShowProfile(true) : undefined} />
 
       <div className="flex-1 relative overflow-hidden">
         <SectionBoundary
@@ -834,6 +882,17 @@ function SessionContent() {
       {/* Modals */}
       {showNavSearch && <NavigationSearch onSelectDestination={handleSelectDestination} onGoToLocation={() => { toast({ title: "Centering..." }); setFollowMode(true); setShowNavSearch(false); }} onClose={() => setShowNavSearch(false)} userLocation={userPos} />}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
+      {showProfile && isLive && <ProfilePanel
+        riderId={currentRiderId}
+        groupId={groupId}
+        rideName={activeGroup.name}
+        rideCode={activeGroup.code}
+        isLeader={isLeader}
+        recording={recording}
+        onClose={() => setShowProfile(false)}
+        onShareCode={handleShareCode}
+        onExit={exitRide}
+      />}
       {showChat && <GroupChat
         riders={activeRiders}
         currentUserId={currentUserId}

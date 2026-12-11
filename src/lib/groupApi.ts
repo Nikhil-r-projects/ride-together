@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { ensureRider } from "./riderAuth";
 
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I confusion
+const CODE_CHARS = "ACDEFGHJKMNPQRTUVWXY34679"; // no look-alikes (0/O, 1/I/L, 8/B, 5/S, 2/Z)
 
 function makeCode(): string {
   let code = "";
@@ -46,10 +46,10 @@ export async function createGroup(rideName: string, riderName?: string, isPublic
 export async function joinGroup(code: string, riderName?: string) {
   await ensureRider(riderName);
   const { data, error } = await supabase.rpc("join_group_by_code", {
-    group_code: code.trim().toUpperCase(),
+    group_code: code.toUpperCase().replace(/[^A-Z0-9]/g, ""),
   });
   if (error) throw new Error(error.message || "Could not join ride");
   // the server returns null for a wrong code (and counts it toward the brute-force limit)
-  if (!data) throw new Error("No active ride with that code");
+  if (!data) throw new Error("No active ride with that code. Check it with the leader — rides that were ended can't be joined.");
   return { groupId: data as string };
 }

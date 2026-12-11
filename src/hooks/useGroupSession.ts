@@ -9,6 +9,10 @@ import { useLocationBroadcast } from './useLocationBroadcast';
 import type { Rider, Group, Waypoint } from '@/types';
 
 interface RiderRow {
+  bike?: string | null;
+  blood_group?: string | null;
+  emergency_name?: string | null;
+  emergency_phone?: string | null;
   id: string;
   username: string;
   display_name: string | null;
@@ -43,7 +47,11 @@ async function loadRiders(groupId: string): Promise<Map<string, Rider>> {
         display_name,
         avatar_url,
         is_online,
-        battery_level
+        battery_level,
+        bike,
+        blood_group,
+        emergency_name,
+        emergency_phone
       )
     `)
     .eq('group_id', groupId);
@@ -73,6 +81,10 @@ async function loadRiders(groupId: string): Promise<Map<string, Rider>> {
       id: rider.id,
       name: rider.display_name || rider.username,
       avatar: rider.avatar_url || undefined,
+      bike: rider.bike || undefined,
+      bloodGroup: rider.blood_group || undefined,
+      emergencyName: rider.emergency_name || undefined,
+      emergencyPhone: rider.emergency_phone || undefined,
       location: g ? {
         lat: g.lat, lng: g.lng, speed: g.speed || 0, heading: g.heading || 0,
         accuracy: g.accuracy || 0, timestamp: new Date(g.recorded_at).getTime(),
@@ -131,6 +143,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
       const existingRider = newMap.get(update.rider_id);
       
       const updatedRider: Rider = {
+        ...(existingRider || {}),
         id: update.rider_id,
         name: update.display_name || update.username,
         avatar: update.avatar_url || undefined,

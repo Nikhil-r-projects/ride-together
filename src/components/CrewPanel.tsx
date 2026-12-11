@@ -202,6 +202,17 @@ export function CrewPanel({ riders, currentUserId, isLeader, isLive, groupName, 
                             {destination && <span>{fmtKm(d)} to go</span>}
                             {fromMe != null && <span>{fmtKm(fromMe)} from you</span>}
                           </p>
+                          {(r.bloodGroup || r.bike || r.emergencyPhone) && (
+                            <p className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2 mt-0.5">
+                              {r.bloodGroup && <span className="text-destructive font-semibold">🩸 {r.bloodGroup}</span>}
+                              {r.bike && <span className="truncate max-w-[140px]">🏍️ {r.bike}</span>}
+                              {r.emergencyPhone && (
+                                <a href={`tel:${r.emergencyPhone.replace(/\s/g, "")}`} className="underline text-foreground">
+                                  📞 {r.emergencyName || "Emergency"}
+                                </a>
+                              )}
+                            </p>
+                          )}
                         </div>
                         <div className="text-right shrink-0">
                           <p className="font-display text-lg font-bold tabular-nums leading-none">{Math.round(r.location.speed)}</p>

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { createGroup, joinGroup } from "@/lib/groupApi";
 import { getSavedRiderName, saveRiderName } from "@/lib/riderAuth";
+import { getCurrentRide, setCurrentRide } from "@/lib/currentRide";
 import { useInstallPrompt, promptInstall } from "@/lib/pwa";
 import { useAuthProviders, useAccount, signInWithGoogle, signOut } from "@/lib/authProviders";
 import { RideHistory } from "@/components/RideHistory";
@@ -57,6 +58,13 @@ const Index = () => {
   const [activeRide, setActiveRide] = useState<{ groupId: string | null; name: string } | null>(null);
 
   // A ride still recording (app was closed mid-ride) → offer to jump back in
+  // In a ride? Go straight back to it — leaving is done from the ride's Profile screen
+  useEffect(() => {
+    const current = getCurrentRide();
+    if (current) navigate(`/session?groupId=${current.groupId}`, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     try {
       const raw = localStorage.getItem("ride-together:active-ride");
@@ -82,8 +90,9 @@ const Index = () => {
     if (!name) return;
     setBusy("create");
     try {
-      const { groupId } = await createGroup(rideName || `${name}'s Ride`, name);
-      navigate(`/session?groupId=${groupId}`);
+      const { groupId, code } = await createGroup(rideName || `${name}'s Ride`, name);
+      setCurrentRide({ groupId, code });
+      navigate(`/session?groupId=${groupId}`, { replace: true });
     } catch (err) {
       toast({ title: "Couldn't create ride", description: (err as Error).message, variant: "destructive" });
     } finally {
@@ -97,7 +106,8 @@ const Index = () => {
     setBusy("join");
     try {
       const { groupId } = await joinGroup(groupCode, name);
-      navigate(`/session?groupId=${groupId}`);
+      setCurrentRide({ groupId });
+      navigate(`/session?groupId=${groupId}`, { replace: true });
     } catch (err) {
       toast({ title: "Couldn't join ride", description: (err as Error).message, variant: "destructive" });
     } finally {
@@ -223,11 +233,10 @@ const Index = () => {
               <Input
                 placeholder="Enter group code"
                 value={groupCode}
-                onChange={(e) => setGroupCode(e.target.value.toUpperCase())}
+                onChange={(e) => setGroupCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
                 onKeyDown={(e) => e.key === "Enter" && handleJoinGroup()}
                 aria-label="Group code"
                 className="font-mono text-lg tracking-widest uppercase"
-                maxLength={6}
               />
               <Button 
                 variant="outline" 

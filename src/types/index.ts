@@ -12,6 +12,11 @@ export interface Rider {
   id: string;
   name: string;
   avatar?: string;
+  /** Emergency info riders choose to share with their crew */
+  bike?: string;
+  bloodGroup?: string;
+  emergencyName?: string;
+  emergencyPhone?: string;
   location: {
     lat: number;
     lng: number;

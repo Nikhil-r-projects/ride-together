@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Users, MapPin, Settings, Share2, ChevronLeft, MoreVertical, Bell } from "lucide-react";
+import { Users, MapPin, Settings, Share2, ChevronLeft, MoreVertical, Bell, UserRound } from "lucide-react";
 import type { Group } from "@/types";
 
 interface GroupHeaderProps {
@@ -8,6 +8,7 @@ interface GroupHeaderProps {
   onShareCode: () => void;
   onSettings: () => void;
   onBack?: () => void;
+  onProfile?: () => void;
   onNotifications?: () => void;
   className?: string;
 }
@@ -17,6 +18,7 @@ export function GroupHeader({
   onShareCode, 
   onSettings, 
   onBack,
+  onProfile,
   onNotifications,
   className 
 }: GroupHeaderProps) {
@@ -28,7 +30,11 @@ export function GroupHeader({
       className
     )}>
       {/* Back button */}
-      {onBack && (
+      {onProfile ? (
+        <Button variant="ghost" size="icon" onClick={onProfile} className="shrink-0" aria-label="Profile and exit ride">
+          <UserRound className="w-5 h-5" />
+        </Button>
+      ) : onBack && (
         <Button variant="ghost" size="icon" onClick={onBack} className="shrink-0" aria-label="Back to home">
           <ChevronLeft className="w-5 h-5" />
         </Button>
