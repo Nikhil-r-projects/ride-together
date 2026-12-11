@@ -94,6 +94,13 @@ function SessionContent() {
   const wakeLock = useWakeLock(settings.keepScreenOn);
   const [localWaypoints, setLocalWaypoints] = useState<Waypoint[]>([]);
   const [localDestination, setLocalDestination] = useState<Group['destination']>(null);
+  const [followLeader, setFollowLeaderState] = useState<boolean>(() => {
+    try { return localStorage.getItem("ride-together:follow-leader") === "1"; } catch { return false; }
+  });
+  const setFollowLeader = (on: boolean) => {
+    setFollowLeaderState(on);
+    try { localStorage.setItem("ride-together:follow-leader", on ? "1" : "0"); } catch { /* ignore */ }
+  };
   const { toast } = useToast();
 
   const isLive = !!group;
@@ -110,8 +117,23 @@ function SessionContent() {
   );
   const activeGroup = group || mockGroup;
 
-  // Shared destination from the group, or a personal one (demo / non-leaders)
-  const destination = localDestination ?? activeGroup.destination;
+  // "Follow leader": guide this rider to the leader's live position. Rounded to ~500 m
+  // so we re-route as the leader moves without hammering the routing server.
+  const leaderRider = isLive && !isLeader
+    ? riders.find(r => r.id === activeGroup.leaderId && (r.location.lat !== 0 || r.location.lng !== 0))
+    : undefined;
+  const followLat = leaderRider ? Math.round(leaderRider.location.lat * 200) / 200 : null;
+  const followLng = leaderRider ? Math.round(leaderRider.location.lng * 200) / 200 : null;
+  const followDest = useMemo(
+    () => (followLeader && followLat != null && followLng != null && leaderRider
+      ? { lat: followLat, lng: followLng, address: `${leaderRider.name} (leader)` }
+      : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [followLeader, followLat, followLng, leaderRider?.name]
+  );
+
+  // Priority: following the leader → your own pick → the group destination
+  const destination = followDest ?? localDestination ?? activeGroup.destination;
   const waypoints = isLive ? activeGroup.waypoints || [] : localWaypoints;
 
   // ---- Routing (OSRM, free) -------------------------------------------------
@@ -197,6 +219,7 @@ function SessionContent() {
     setNavActive(false);
     setShowSteps(false);
     if (localDestination) setLocalDestination(null);
+    if (followLeader) setFollowLeader(false);
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   };
 
@@ -308,7 +331,8 @@ function SessionContent() {
     }
   };
 
-  const applyDestination = async (dest: NonNullable<Group['destination']>) => {
+  const applyDestination = async (dest: NonNullable<Group['destination']>, announce = true) => {
+    if (followLeader) setFollowLeader(false);
     if (isLive && isLeader) {
       try {
         await setDestination(dest);
@@ -320,7 +344,8 @@ function SessionContent() {
       }
     } else {
       setLocalDestination(dest);
-      toast({ title: "Destination set", description: isLive ? `${dest.address} (only you — the leader sets the group destination)` : dest.address });
+      toast({ title: "Your destination set", description: isLive ? `${dest.address} — shared in chat so the crew can tap "Go here" too.` : dest.address });
+      if (isLive && announce) send(`📍 I'm heading to ${dest.address}: ${mapsLink(dest)}`, 'location', dest).catch(() => {});
     }
   };
 
@@ -776,6 +801,21 @@ function SessionContent() {
             <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span>{ridersOnline}/{activeRiders.length}</span>
             {showRiderList ? <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
+          {isLive && !isLeader && (
+            <button
+              onClick={() => {
+                const on = !followLeader;
+                if (on && !leaderRider) { toast({ title: "Leader's location not available yet", description: "We'll start guiding you as soon as it arrives." }); }
+                setFollowLeader(on);
+                if (on) { setLocalDestination(null); setFollowMode(true); }
+                toast({ title: on ? "Following the leader" : "Stopped following", description: on ? "Directions now lead to the leader and update as they ride." : "Pick your own destination any time." });
+              }}
+              aria-pressed={followLeader}
+              className={`glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 text-xs sm:text-sm font-medium active:scale-95 transition-all touch-manipulation ${followLeader ? "bg-primary text-primary-foreground border-primary" : ""}`}
+            >
+              <Crown className="w-3.5 h-3.5" /> {followLeader ? "Following" : "Follow leader"}
+            </button>
+          )}
           <button onClick={() => setShowHistory(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm active:scale-95 transition-transform touch-manipulation">
             <History className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
@@ -802,6 +842,7 @@ function SessionContent() {
         onShareLocation={handleShareLocation}
         messages={isLive ? messages : undefined}
         onSend={isLive ? (text) => send(text, 'text') : undefined}
+        onGoTo={(p) => { setShowChat(false); markRead(); applyDestination({ lat: p.lat, lng: p.lng, address: p.label }, false); }}
       />}
       {showWaypoints && <WaypointManager 
         waypoints={waypoints} 

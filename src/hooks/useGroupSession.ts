@@ -29,6 +29,77 @@ interface UseGroupSessionOptions {
   groupCode?: string | null;
 }
 
+/** Members of a ride with their latest GPS position, in two queries total. */
+async function loadRiders(groupId: string): Promise<Map<string, Rider>> {
+  const { data: membersData, error } = await supabase
+    .from('group_memberships')
+    .select(`
+      id,
+      rider_id,
+      role,
+      riders!inner (
+        id,
+        username,
+        display_name,
+        avatar_url,
+        is_online,
+        battery_level
+      )
+    `)
+    .eq('group_id', groupId);
+  if (error) throw error;
+
+  const ids = (membersData || []).map(m => m.id);
+  const latest = new Map<string, { lat: number; lng: number; speed: number | null; heading: number | null; accuracy: number | null; recorded_at: string }>();
+  if (ids.length) {
+    const since = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
+    const { data: gps } = await supabase
+      .from('gps_data')
+      .select('group_membership_id, lat, lng, speed, heading, accuracy, recorded_at')
+      .in('group_membership_id', ids)
+      .gte('recorded_at', since)
+      .order('recorded_at', { ascending: false })
+      .limit(Math.max(50, ids.length * 20));
+    for (const g of gps || []) {
+      if (!latest.has(g.group_membership_id)) latest.set(g.group_membership_id, g);
+    }
+  }
+
+  const map = new Map<string, Rider>();
+  for (const member of membersData || []) {
+    const rider = member.riders as unknown as RiderRow;
+    const g = latest.get(member.id);
+    map.set(rider.id, {
+      id: rider.id,
+      name: rider.display_name || rider.username,
+      avatar: rider.avatar_url || undefined,
+      location: g ? {
+        lat: g.lat, lng: g.lng, speed: g.speed || 0, heading: g.heading || 0,
+        accuracy: g.accuracy || 0, timestamp: new Date(g.recorded_at).getTime(),
+      } : { lat: 0, lng: 0, speed: 0, heading: 0, accuracy: 0, timestamp: 0 },
+      stats: { eta: '--', distanceToDest: 0, isOnline: !!rider.is_online, batteryLevel: rider.battery_level ?? 0 },
+      breadcrumbs: [],
+    });
+  }
+  return map;
+}
+
+/** Keep breadcrumbs and never move a rider back to an older position. */
+function mergeRiders(prev: Map<string, Rider>, next: Map<string, Rider>): Map<string, Rider> {
+  const out = new Map<string, Rider>();
+  for (const [id, r] of next) {
+    const old = prev.get(id);
+    if (!old) { out.set(id, r); continue; }
+    const newer = r.location.timestamp > old.location.timestamp;
+    const location = newer ? r.location : old.location;
+    const breadcrumbs = newer && r.location.lat !== 0
+      ? [...old.breadcrumbs.slice(-49), { lat: r.location.lat, lng: r.location.lng, timestamp: r.location.timestamp }]
+      : old.breadcrumbs;
+    out.set(id, { ...r, location, breadcrumbs, stats: { ...old.stats, isOnline: r.stats.isOnline, batteryLevel: r.stats.batteryLevel } });
+  }
+  return out;
+}
+
 export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) {
   const [group, setGroup] = useState<Group | null>(null);
   const [riders, setRiders] = useState<Map<string, Rider>>(new Map());
@@ -174,24 +245,6 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
       }
       setMembership(membershipData);
 
-      // Fetch all group members with their latest locations
-      const { data: membersData } = await supabase
-        .from('group_memberships')
-        .select(`
-          id,
-          rider_id,
-          role,
-          riders!inner (
-            id,
-            username,
-            display_name,
-            avatar_url,
-            is_online,
-            battery_level
-          )
-        `)
-        .eq('group_id', groupData.id);
-
       // Fetch waypoints
       const { data: waypointsData } = await supabase
         .from('waypoints')
@@ -199,52 +252,9 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
         .eq('group_id', groupData.id)
         .order('order_index');
 
-      // Build riders map
-      const ridersMap = new Map<string, Rider>();
-      if (membersData) {
-        for (const member of membersData) {
-          const rider = member.riders as unknown as RiderRow;
-          
-          // Get latest GPS data for this member
-          const { data: latestGps } = await supabase
-            .from('gps_data')
-            .select('*')
-            .eq('group_membership_id', member.id)
-            .order('recorded_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-          ridersMap.set(rider.id, {
-            id: rider.id,
-            name: rider.display_name || rider.username,
-            avatar: rider.avatar_url || undefined,
-            location: latestGps ? {
-              lat: latestGps.lat,
-              lng: latestGps.lng,
-              speed: latestGps.speed || 0,
-              heading: latestGps.heading || 0,
-              accuracy: latestGps.accuracy || 0,
-              timestamp: new Date(latestGps.recorded_at).getTime()
-            } : {
-              lat: 0,
-              lng: 0,
-              speed: 0,
-              heading: 0,
-              accuracy: 0,
-              timestamp: Date.now()
-            },
-            stats: {
-              eta: '--',
-              distanceToDest: 0,
-              isOnline: rider.is_online,
-              batteryLevel: rider.battery_level
-            },
-            breadcrumbs: []
-          });
-        }
-      }
-
-      setRiders(ridersMap);
+      // All members + their latest positions (one batched query)
+      const ridersMap = await loadRiders(groupData.id);
+      setRiders(prev => mergeRiders(prev, ridersMap));
 
       // Build group object
       const waypoints: Waypoint[] = (waypointsData || []).map(wp => ({
@@ -329,6 +339,37 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
       if (refetchTimer.current) clearTimeout(refetchTimer.current);
     };
   }, [resolvedGroupId, membership, silentRefetch]);
+
+  // Safety net: if realtime drops (bad network, phone asleep), re-sync the crew every 5 s
+  useEffect(() => {
+    if (!resolvedGroupId || !membership) return;
+    let stopped = false;
+    const tick = async () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      try {
+        const [fresh, { data: g }] = await Promise.all([
+          loadRiders(resolvedGroupId),
+          supabase.from('groups').select('destination_lat, destination_lng, destination_address').eq('id', resolvedGroupId).maybeSingle(),
+        ]);
+        if (stopped) return;
+        setRiders(prev => mergeRiders(prev, fresh));
+        if (g) {
+          const dest = g.destination_lat != null && g.destination_lng != null
+            ? { lat: g.destination_lat, lng: g.destination_lng, address: g.destination_address || '' }
+            : null;
+          setGroup(prev => {
+            if (!prev) return prev;
+            const same = (prev.destination?.lat ?? null) === (dest?.lat ?? null) && (prev.destination?.lng ?? null) === (dest?.lng ?? null);
+            return same ? prev : { ...prev, destination: dest };
+          });
+        }
+      } catch { /* try again next tick */ }
+    };
+    const t = setInterval(tick, 5000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void tick(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { stopped = true; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [resolvedGroupId, membership]);
 
   // Report battery level to the group when the browser supports it
   useEffect(() => {

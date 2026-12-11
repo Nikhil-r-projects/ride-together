@@ -12,6 +12,8 @@ interface Message {
   content: string;
   type: 'text' | 'location' | 'image' | 'system' | 'sos' | 'wait_for_me' | 'hazard' | 'command';
   timestamp: number;
+  lat?: number | null;
+  lng?: number | null;
 }
 
 interface GroupChatProps {
@@ -23,6 +25,8 @@ interface GroupChatProps {
   /** Live messages from the group. When omitted the chat runs in local demo mode. */
   messages?: Message[];
   onSend?: (content: string) => Promise<void>;
+  /** "Go here" on a shared location: navigate to it */
+  onGoTo?: (place: { lat: number; lng: number; label: string }) => void;
   className?: string;
 }
 
@@ -47,6 +51,7 @@ export function GroupChat({
   onShareLocation,
   messages: liveMessages,
   onSend,
+  onGoTo,
   className
 }: GroupChatProps) {
   const [localMessages, setLocalMessages] = useState<Message[]>(mockMessages);
@@ -161,6 +166,7 @@ export function GroupChat({
             message={message}
             isOwn={message.senderId === currentUserId}
             formatTime={formatTime}
+            onGoTo={onGoTo}
           />
         ))}
         <div ref={messagesEndRef} />
@@ -218,11 +224,13 @@ export function GroupChat({
 function MessageBubble({
   message,
   isOwn,
-  formatTime
+  formatTime,
+  onGoTo,
 }: {
   message: Message;
   isOwn: boolean;
   formatTime: (timestamp: number) => string;
+  onGoTo?: (place: { lat: number; lng: number; label: string }) => void;
 }) {
   if (message.type === 'hazard' || message.type === 'command') {
     const isCmd = message.type === 'command';
@@ -274,7 +282,15 @@ function MessageBubble({
           : "bg-secondary text-foreground rounded-bl-md",
         message.type === 'location' && "bg-accent/20 border border-accent/30"
       )}>
-        <p className="text-sm">{message.content}</p>
+        <p className="text-sm break-words">{message.type === 'location' && onGoTo ? message.content.replace(/https:\/\/(www\.)?(maps\.)?google\.com\S*/g, "").replace(/:\s*$/, "") : message.content}</p>
+        {message.type === 'location' && message.lat != null && message.lng != null && onGoTo && (
+          <button
+            onClick={() => onGoTo({ lat: message.lat!, lng: message.lng!, label: isOwn ? "Shared place" : `${message.senderName}'s pin` })}
+            className="mt-2 w-full rounded-lg bg-primary text-primary-foreground text-xs font-bold py-1.5 active:scale-95 transition"
+          >
+            Go here
+          </button>
+        )}
       </div>
       <span className="text-[10px] text-muted-foreground mx-3">
         {formatTime(message.timestamp)}
