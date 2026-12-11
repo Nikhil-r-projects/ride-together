@@ -546,7 +546,7 @@ function SessionContent() {
         )}
 
         {/* Status row: GPS, sync, recording, gap — right side, under the top cards */}
-        <div className="absolute top-[88px] right-2 sm:right-3 z-10 flex flex-col items-end gap-1.5 pointer-events-none">
+        <div className="absolute top-[140px] right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-none">
           {geolocation.loading && !hasLocationError && (
             <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
               <Loader2 className="w-3 h-3 animate-spin text-primary" />
