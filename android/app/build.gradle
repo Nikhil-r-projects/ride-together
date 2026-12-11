@@ -1,0 +1,33 @@
+plugins { id 'com.android.application' }
+
+// The app is a Trusted Web Activity: it opens the live site full-screen in Chrome,
+// so every push to GitHub (deployed by Vercel) updates the app without a new APK.
+def siteHost = "ride-together-app-gules.vercel.app"
+def versionCodeFromCi = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
+android {
+    namespace 'app.ridetogether.twa'
+    compileSdk 34
+    defaultConfig {
+        applicationId "app.ridetogether.twa"
+        minSdk 21
+        targetSdk 34
+        versionCode versionCodeFromCi
+        versionName "1.0.${versionCodeFromCi}"
+        manifestPlaceholders = [hostName: siteHost, launchUrl: "https://${siteHost}/"]
+        resValue "string", "app_name", "Ride Together"
+        resValue "string", "asset_statements", """[{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "web", "site": "https://${siteHost}" } }]"""
+    }
+    buildTypes {
+        // Signed with the build machine's debug key — fine for sharing with friends (no Play Store).
+        debug { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
