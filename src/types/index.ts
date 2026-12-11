@@ -78,6 +78,7 @@ export interface NavigationPoint {
   lat: number;
   lng: number;
   name: string;
+  address?: string;
   distance?: number;
   eta?: string;
 }

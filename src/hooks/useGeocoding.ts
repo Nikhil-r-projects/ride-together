@@ -30,67 +30,108 @@ interface ReverseGeocodingResult {
   country?: string;
 }
 
+/** Short names riders use that map search doesn't know. */
+const ALIASES: Record<string, string> = {
+  'dd hills': 'Devarayanadurga',
+  'devarayana durga': 'Devarayanadurga',
+  'nandi': 'Nandi Hills',
+  'skandagiri': 'Skandagiri Hills',
+  'mysore': 'Mysuru',
+  'bangalore': 'Bengaluru',
+  'chikmagalur': 'Chikkamagaluru',
+};
+function expandAlias(q: string): string {
+  const k = q.toLowerCase().replace(/\s+/g, ' ').trim();
+  return ALIASES[k] ?? q;
+}
+
 export function useGeocoding() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Forward geocoding: address/place name -> coordinates
+  // Forward geocoding: place name -> coordinates.
+  // Uses two free OpenStreetMap search engines at once: Photon (typo-tolerant,
+  // search-as-you-type, biased to where you are) and Nominatim (exact addresses),
+  // then merges them, nearest-first. Riders' short names ("DD hills") are expanded.
   const searchPlaces = useCallback(async (query: string, userLocation?: { lat: number; lng: number }): Promise<GeocodingResult[]> => {
-    if (!query.trim() || query.length < 2) {
-      return [];
-    }
+    const q = expandAlias(query.trim());
+    if (q.length < 2) return [];
 
     setLoading(true);
     setError(null);
 
-    try {
-      // Build Nominatim search URL
-      const params = new URLSearchParams({
-        q: query,
-        format: 'json',
-        addressdetails: '1',
-        limit: '8',
+    const photon = async (): Promise<GeocodingResult[]> => {
+      const params = new URLSearchParams({ q, limit: '10', lang: 'en' });
+      if (userLocation) {
+        params.set('lat', String(userLocation.lat));
+        params.set('lon', String(userLocation.lng));
+        params.set('location_bias_scale', '0.3');
+      }
+      const res = await fetch(`https://photon.komoot.io/api/?${params}`);
+      if (!res.ok) throw new Error('photon');
+      const data = await res.json() as { features: { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> }[] };
+      return data.features.map(f => {
+        const p = f.properties;
+        const name = p.name || p.street || p.city || p.county || 'Place';
+        const parts = [p.name !== p.city ? p.city : undefined, p.county, p.state, p.country].filter((x, i, a) => x && x !== name && a.indexOf(x) === i);
+        return {
+          lat: f.geometry.coordinates[1],
+          lng: f.geometry.coordinates[0],
+          name,
+          displayName: [name, ...parts].join(', '),
+          type: p.osm_value || p.type || 'place',
+        };
       });
+    };
 
-      // If user location available, bias results towards their area
+    const nominatim = async (): Promise<GeocodingResult[]> => {
+      const params = new URLSearchParams({ q, format: 'json', addressdetails: '1', limit: '8' });
       if (userLocation) {
         params.set('viewbox', `${userLocation.lng - 1},${userLocation.lat + 1},${userLocation.lng + 1},${userLocation.lat - 1}`);
-        params.set('bounded', '0'); // Don't strictly limit to viewbox, just prefer results in it
+        params.set('bounded', '0');
       }
-
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
-        {
-          headers: {
-            'Accept': 'application/json',
-            // Nominatim requires a User-Agent header
-            'User-Agent': 'RiderGroupApp/1.0'
-          }
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error('Geocoding request failed');
-      }
-
-      const data = await response.json();
-
-      const results: GeocodingResult[] = (data as NominatimItem[]).map((item) => ({
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('nominatim');
+      return (await res.json() as NominatimItem[]).map(item => ({
         lat: parseFloat(item.lat),
         lng: parseFloat(item.lon),
         name: item.name || item.display_name.split(',')[0],
         displayName: item.display_name,
-        type: item.type || item.class
+        type: item.type || item.class || 'place',
       }));
+    };
 
-      setLoading(false);
-      return results;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Search failed';
-      setError(errorMessage);
-      setLoading(false);
+    const settled = await Promise.allSettled([photon(), nominatim()]);
+    const all: GeocodingResult[] = [];
+    for (const r of settled) if (r.status === 'fulfilled') all.push(...r.value);
+
+    // de-duplicate places that are the same spot (within ~150 m and same name)
+    const unique: GeocodingResult[] = [];
+    for (const r of all) {
+      if (!isFinite(r.lat) || !isFinite(r.lng)) continue;
+      const dup = unique.find(u => Math.abs(u.lat - r.lat) < 0.0015 && Math.abs(u.lng - r.lng) < 0.0015 && u.name.toLowerCase() === r.name.toLowerCase());
+      if (!dup) unique.push(r);
+    }
+
+    // rank: name match first, then nearby (within 300 km) before far away
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const score = (r: GeocodingResult) => {
+      const n = r.name.toLowerCase();
+      let sc = words.every(w => n.includes(w)) ? 0 : words.some(w => n.includes(w)) ? 1 : 2;
+      if (userLocation) {
+        const km = calculateDistance(userLocation.lat, userLocation.lng, r.lat, r.lng);
+        sc += km < 300 ? km / 1000 : 3 + km / 100000;
+      }
+      return sc;
+    };
+    unique.sort((a, b) => score(a) - score(b));
+
+    setLoading(false);
+    if (settled.every(r => r.status === 'rejected')) {
+      setError('Search is unreachable — check your internet');
       return [];
     }
+    return unique.slice(0, 10);
   }, []);
 
   // Reverse geocoding: coordinates -> address

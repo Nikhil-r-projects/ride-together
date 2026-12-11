@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -77,32 +77,34 @@ export function NavigationSearch({
     setRecentSearches(getRecentSearches());
   }, []);
 
-  // Debounced search
+  // Debounced search; ignores answers that arrive after a newer search started
+  const searchSeq = useRef(0);
   useEffect(() => {
-    if (searchQuery.length < 2) {
+    if (searchQuery.trim().length < 2) {
       setSearchResults([]);
       return;
     }
-
+    const seq = ++searchSeq.current;
     const timer = setTimeout(async () => {
       const results = await searchPlaces(searchQuery, userLocation || undefined);
-      const points: NavigationPoint[] = results.map(r => {
-        const distance = userLocation 
+      if (seq !== searchSeq.current) return;
+      setSearchResults(results.map(r => {
+        const distance = userLocation
           ? calculateDistance(userLocation.lat, userLocation.lng, r.lat, r.lng)
           : undefined;
+        const short = r.displayName.split(',').slice(1, 4).map(x => x.trim()).filter(Boolean).join(', ');
         return {
           lat: r.lat,
           lng: r.lng,
           name: r.name,
+          address: short || undefined,
           distance,
-          eta: distance ? `~${Math.round(distance * 2)} min` : undefined // Rough estimate
+          eta: distance ? `~${Math.max(1, Math.round((distance / 45) * 60))} min` : undefined,
         };
-      });
-      setSearchResults(points);
-    }, 300);
-
+      }));
+    }, 350);
     return () => clearTimeout(timer);
-  }, [searchQuery, searchPlaces, userLocation]);
+  }, [searchQuery, searchPlaces, userLocation?.lat, userLocation?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load nearby places when tab is selected
   useEffect(() => {
@@ -169,7 +171,10 @@ export function NavigationSearch({
             <Input
               placeholder="Search address, city, or place..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); if (activeTab !== 'search') setActiveTab('search'); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && searchResults[0]) handleSelect(searchResults[0]); }}
+              enterKeyHint="search"
+              autoComplete="off"
               className="pl-10 bg-secondary/50"
               autoFocus
             />
@@ -184,7 +189,7 @@ export function NavigationSearch({
           {(['search', 'recent', 'nearby'] as const).map((tab) => (
             <Button
               key={tab}
-              variant={activeTab === tab ? "secondary" : "ghost"}
+              variant={activeTab === tab ? "default" : "ghost"}
               size="sm"
               onClick={() => setActiveTab(tab)}
               className="capitalize shrink-0 text-xs sm:text-sm"
@@ -234,9 +239,10 @@ export function NavigationSearch({
                 <PlaceCard key={index} place={place} onSelect={handleSelect} />
               ))
             ) : (
-              <p className="text-center text-muted-foreground py-8">
-                No results found for "{searchQuery}"
-              </p>
+              <div className="text-center text-muted-foreground py-8 space-y-1">
+                <p>No places found for "{searchQuery}"</p>
+                <p className="text-xs">Try the full name or add the town, e.g. "Devarayanadurga, Tumakuru".</p>
+              </div>
             )}
           </div>
         )}
@@ -375,6 +381,7 @@ function PlaceCard({ place, onSelect, showStar, icon }: PlaceCardProps) {
       </div>
       <div className="flex-1 min-w-0">
         <p className="font-medium text-foreground truncate">{place.name}</p>
+        {place.address && <p className="text-xs text-muted-foreground truncate">{place.address}</p>}
         <p className="text-sm text-muted-foreground truncate">
           {place.distance !== undefined ? `${place.distance.toFixed(1)} km away` : 'Distance unknown'}
           {place.eta && ` • ${place.eta}`}
