@@ -328,8 +328,16 @@ export function LiveMap({
       map.getCanvas().style.cursor = over ? "pointer" : "";
     });
 
+    // The map area changes size whenever panels above/below it appear or hide (turn card,
+    // "Then…" chip, stats bar). MapLibre only notices window resizes, so without this the
+    // canvas gets stretched while markers keep the old size — riders then look misplaced,
+    // more and more as you zoom out. Resize the map every time its box changes.
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(containerRef.current);
+
     const markers = riderMarkers.current;
     return () => {
+      ro.disconnect();
       cancelPress();
       markers.forEach(m => m.remove());
       markers.clear();
