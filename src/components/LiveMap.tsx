@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import maplibregl, { type StyleSpecification, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type * as GeoJSON from "geojson";
@@ -14,6 +14,8 @@ export interface PickedPlace {
 }
 
 interface LiveMapProps {
+  /** extra buttons at the bottom of the left control column (e.g. SOS) */
+  leftSlot?: ReactNode;
   riders: Rider[];
   currentUserId: string;
   followMode: boolean;
@@ -150,6 +152,7 @@ function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 
 // ---------------------------------------------------------------------------
 export function LiveMap({
+  leftSlot,
   riders,
   currentUserId,
   followMode,
@@ -574,6 +577,7 @@ export function LiveMap({
     const others = riders.filter(r => r.id !== currentUserId && hasLocation(r));
     return (
       <div className={cn("relative w-full h-full bg-secondary/40 overflow-y-auto", className)}>
+        {leftSlot && <div className="absolute top-[116px] left-2 sm:left-3 z-[5]">{leftSlot}</div>}
         <div className="max-w-sm mx-auto px-4 pt-40 pb-48 space-y-3">
           <div className="glass-card p-4 text-sm">
             <p className="font-semibold mb-1">Map can't load on this browser</p>
@@ -635,6 +639,8 @@ export function LiveMap({
         <button onClick={handleFocusGroup} className={btn} aria-label="Show whole group">
           <Users className="w-5 h-5" />
         </button>
+
+        {leftSlot}
 
         <div className="hidden sm:flex flex-col rounded-full bg-background/95 shadow-lg border border-border/60 overflow-hidden">
           <button onClick={() => mapRef.current?.zoomIn()} className="w-10 h-10 flex items-center justify-center" aria-label="Zoom in"><Plus className="w-4 h-4" /></button>

@@ -648,6 +648,7 @@ function SessionContent() {
         <SectionBoundary
           fallback={
             <div className="absolute inset-0 flex items-center justify-center p-6">
+              <div className="absolute top-[116px] left-2 z-[5]"><AlertButton type="sos" onAlert={() => sendAlert('sos')} size="sm" /></div>
               <div className="glass-card p-4 max-w-xs text-center text-sm space-y-2">
                 <p className="font-semibold">The map hit a problem</p>
                 <p className="text-xs text-muted-foreground">Tracking, chat and SOS still work.</p>
@@ -673,6 +674,7 @@ function SessionContent() {
           selectedPlace={selectedPlace}
           onUserGesture={enableCompass}
           hazards={hazards}
+          leftSlot={<div className="mt-2 flex flex-col items-center"><AlertButton type="sos" onAlert={() => sendAlert('sos')} size="sm" /></div>}
         />
         </SectionBoundary>
 
@@ -808,10 +810,6 @@ function SessionContent() {
           <AlertButton type="wait" onAlert={() => sendAlert('wait_for_me')} size="sm" />
         </div>
 
-        {/* SOS — bottom centre, in thumb reach */}
-        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-10">
-          <AlertButton type="sos" onAlert={() => sendAlert('sos')} size="sm" />
-        </div>
 
         {/* All directions (tap the turn card) */}
         {showSteps && navigating && turnInstruction && (
