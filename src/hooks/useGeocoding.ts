@@ -105,11 +105,11 @@ export function useGeocoding() {
     const all: GeocodingResult[] = [];
     for (const r of settled) if (r.status === 'fulfilled') all.push(...r.value);
 
-    // de-duplicate places that are the same spot (within ~150 m and same name)
+    // de-duplicate the same-named place listed twice nearby (e.g. a village and its hill)
     const unique: GeocodingResult[] = [];
     for (const r of all) {
       if (!isFinite(r.lat) || !isFinite(r.lng)) continue;
-      const dup = unique.find(u => Math.abs(u.lat - r.lat) < 0.0015 && Math.abs(u.lng - r.lng) < 0.0015 && u.name.toLowerCase() === r.name.toLowerCase());
+      const dup = unique.find(u => Math.abs(u.lat - r.lat) < 0.02 && Math.abs(u.lng - r.lng) < 0.02 && u.name.toLowerCase() === r.name.toLowerCase());
       if (!dup) unique.push(r);
     }
 
