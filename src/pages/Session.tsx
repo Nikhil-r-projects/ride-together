@@ -242,7 +242,12 @@ function SessionContent() {
   };
 
   // ---- Riders (demo riders follow you; live riders get distance/ETA) ------
-  const baseRiders = riders.length > 0 ? riders : mockGroup.riders.map((rider, index) => {
+  // Your own marker always uses this phone's live GPS — never the copy that made a round trip
+  // through the server (that copy lags a few seconds and freezes whenever the network hiccups).
+  const liveMe = (r: (typeof riders)[number]) => userPos && r.id === currentRiderId
+    ? { ...r, location: { ...r.location, lat: userPos.lat, lng: userPos.lng, speed: geolocation.speed || 0, heading: geolocation.heading || r.location.heading || 0, accuracy: geolocation.accuracy || r.location.accuracy, timestamp: Date.now() } }
+    : r;
+  const baseRiders = riders.length > 0 ? riders.map(liveMe) : mockGroup.riders.map((rider, index) => {
     if (index === 0 && userPos) {
       return {
         ...rider,
