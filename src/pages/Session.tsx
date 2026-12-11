@@ -12,6 +12,8 @@ import { NavigationSearch } from "@/components/NavigationSearch";
 import { WeatherWidget } from "@/components/WeatherWidget";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { ProfilePanel } from "@/components/ProfilePanel";
+import { RouteChooser } from "@/components/RouteChooser";
+import { RoutePlanner, type PlanStop } from "@/components/RoutePlanner";
 import { setCurrentRide, clearCurrentRide } from "@/lib/currentRide";
 import { nativeStartTracking, nativeStopTracking } from "@/lib/native";
 import { supabase } from "@/integrations/supabase/client";
@@ -74,7 +76,7 @@ function createMockGroup(userLat?: number | null, userLng?: number | null): Grou
 function SessionContent() {
   const {
     group, riders, currentRiderId, groupId, isLeader, loading, error, geolocation,
-    setDestination, addWaypoint, removeWaypoint, syncStatus, queuedPoints,
+    setDestination, addWaypoint, removeWaypoint, replaceWaypoints, syncStatus, queuedPoints,
   } = useGroup();
   const { settings } = useSettings();
   const hud = settings.hud;
@@ -150,10 +152,25 @@ function SessionContent() {
   const destination = followLeader
     ? (activeGroup.destination ?? followDest)
     : (localDestination ?? activeGroup.destination);
-  const waypoints = isLive ? activeGroup.waypoints || [] : localWaypoints;
+  // A member who planned their own trip uses their own stops; otherwise the group's
+  const personalPlan = isLive && !isLeader && localDestination != null && !followLeader;
+  const waypoints = isLive && !personalPlan ? activeGroup.waypoints || [] : localWaypoints;
 
   // ---- Routing (OSRM, free) -------------------------------------------------
-  const { route, calculateRoute, clearRoute } = useRouting();
+  const { route, routes, selected: selectedRoute, selectRoute, loading: routeLoading, calculateRoute, clearRoute } = useRouting();
+  const [showChooser, setShowChooser] = useState(false);
+  const [showPlanner, setShowPlanner] = useState(false);
+  const [plannerDraft, setPlannerDraft] = useState<PlanStop[] | null>(null);
+  const [pickingStop, setPickingStop] = useState<PlanStop[] | null>(null);
+  const [routeOpts, setRouteOpts] = useState<{ avoidTolls: boolean; avoidHighways: boolean }>(() => {
+    try { return { avoidTolls: false, avoidHighways: false, ...JSON.parse(localStorage.getItem("ride-together:route-opts") || "{}") }; }
+    catch { return { avoidTolls: false, avoidHighways: false }; }
+  });
+  const toggleAvoid = (k: "avoidTolls" | "avoidHighways") => setRouteOpts(o => {
+    const n = { ...o, [k]: !o[k] };
+    try { localStorage.setItem("ride-together:route-opts", JSON.stringify(n)); } catch { /* ignore */ }
+    return n;
+  });
   const [navActive, setNavActive] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
   const [selectedPlace, setSelectedPlace] = useState<PickedPlace | null>(null);
@@ -182,9 +199,9 @@ function SessionContent() {
     if (!userPos) return;
     lastRouteAt.current = Date.now();
     offRouteCount.current = 0;
-    calculateRoute(userPos, destination, pendingStops());
+    calculateRoute(userPos, destination, pendingStops(), { alternatives: true, ...routeOpts });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeKey, userPos != null]);
+  }, [routeKey, userPos != null, routeOpts.avoidTolls, routeOpts.avoidHighways]);
 
   const progress = useMemo(
     () => (route && userPos ? routeProgress(route, userPos) : null),
@@ -216,7 +233,7 @@ function SessionContent() {
       offRouteCount.current = 0;
       lastRouteAt.current = Date.now();
       if (navActive) voice.speak("Rerouting");
-      calculateRoute(userPos, destination, pendingStops());
+      calculateRoute(userPos, destination, pendingStops(), routeOpts);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userPos?.lat, userPos?.lng]);
@@ -380,6 +397,7 @@ function SessionContent() {
 
   const applyDestination = async (dest: NonNullable<Group['destination']>, announce = true) => {
     if (followLeader) setFollowLeader(false);
+    setShowChooser(true);
     if (isLive && isLeader) {
       try {
         await setDestination(dest);
@@ -396,8 +414,68 @@ function SessionContent() {
     }
   };
 
+  // ---- Route choice & multi-stop planning (Google-Maps style) ----------------------------
+  const startChosenRoute = async () => {
+    setShowChooser(false);
+    setNavActive(true);
+    const chosen = routes[selectedRoute];
+    if (!chosen || selectedRoute === 0 || !destination) return;
+    // Lock in the chosen road with a "via" point in its middle, so re-routing (and, for the
+    // leader, every rider in the crew) keeps using that road instead of the default one.
+    const mid = chosen.geometry[Math.floor(chosen.geometry.length / 2)];
+    const via = { name: "Via (chosen road)", lat: mid[0], lng: mid[1], type: "custom" as const };
+    if (isLive && isLeader) {
+      try {
+        await replaceWaypoints([via]);
+        send(`🛣️ Route picked: ${Math.round(chosen.duration / 60)} min · ${(chosen.distance / 1000).toFixed(1)} km`, 'text').catch(() => {});
+      } catch (err) {
+        toast({ title: "Couldn't share the route", description: (err as Error).message, variant: "destructive" });
+      }
+    } else {
+      setLocalWaypoints([{ ...via, id: `via-${Date.now()}` }]);
+      setLocalDestination(destination);
+    }
+  };
+
+  const openPlanner = () => {
+    const current: PlanStop[] = waypoints.filter(w => w.name !== "Via (chosen road)").map(w => ({ name: w.name, lat: w.lat, lng: w.lng }));
+    if (destination && !(followLeader && !activeGroup.destination)) current.push({ name: destination.address || "Destination", lat: destination.lat, lng: destination.lng });
+    setPlannerDraft(current);
+    setShowChooser(false);
+    setShowPlanner(true);
+  };
+
+  const applyPlan = async (stops: PlanStop[]) => {
+    setShowPlanner(false);
+    setPlannerDraft(null);
+    if (!stops.length) return;
+    const last = stops[stops.length - 1];
+    const between = stops.slice(0, -1).map(st => ({ name: st.name, lat: st.lat, lng: st.lng, type: "custom" as const }));
+    if (followLeader) setFollowLeader(false);
+    if (isLive && isLeader) {
+      try {
+        await replaceWaypoints(between);
+        await applyDestination({ lat: last.lat, lng: last.lng, address: last.name });
+        if (between.length) send(`🗺️ Route: ${stops.map(st => st.name).join(" → ")}`, 'text').catch(() => {});
+      } catch (err) {
+        toast({ title: "Couldn't save the route", description: (err as Error).message, variant: "destructive" });
+      }
+    } else {
+      setLocalWaypoints(between.map((w, i) => ({ ...w, id: `stop-${Date.now()}-${i}` })));
+      setLocalDestination({ lat: last.lat, lng: last.lng, address: last.name });
+      setShowChooser(true);
+    }
+  };
+
   const handleSelectDestination = (point: NavigationPoint) => {
     setShowNavSearch(false);
+    if (pickingStop) {
+      // adding a stop from the route planner
+      setPlannerDraft([...pickingStop, { name: point.name, lat: point.lat, lng: point.lng }]);
+      setPickingStop(null);
+      setShowPlanner(true);
+      return;
+    }
     applyDestination({ lat: point.lat, lng: point.lng, address: point.name });
   };
 
@@ -730,6 +808,8 @@ function SessionContent() {
           heading={geolocation.heading} 
           destination={destination} 
           destinationIsRider={!!followDest && destination === followDest}
+          alternativeRoutes={showChooser ? routes.map((r, i) => ({ index: i, geometry: r.geometry })).filter(a => a.index !== selectedRoute) : undefined}
+          onSelectAlternative={(i) => { selectRoute(i); setShowChooser(true); }}
           waypoints={waypoints} 
           routeGeometry={route?.geometry ?? null}
           className="absolute inset-0"
@@ -935,6 +1015,11 @@ function SessionContent() {
             <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span>{ridersOnline}/{activeRiders.length}</span>
             {showRiderList ? <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
+          {destination && !(followLeader && !activeGroup.destination) && (
+            <button onClick={() => setShowChooser(true)} className="glass-card px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center gap-1.5 text-xs sm:text-sm font-medium active:scale-95 transition-transform touch-manipulation">
+              <Route className="w-3.5 h-3.5" /> Routes
+            </button>
+          )}
           {isLive && !isLeader && (
             <button
               onClick={() => {
@@ -992,6 +1077,32 @@ function SessionContent() {
             </button>
           </div>
         </div>
+      )}
+
+      {showChooser && destination && !(followLeader && !activeGroup.destination) && (
+        <RouteChooser
+          routes={routes}
+          selected={selectedRoute}
+          destinationName={destination.address || "Destination"}
+          avoidTolls={routeOpts.avoidTolls}
+          avoidHighways={routeOpts.avoidHighways}
+          loading={routeLoading}
+          forGroup={isLive && isLeader}
+          onSelect={selectRoute}
+          onToggleAvoid={toggleAvoid}
+          onEditStops={openPlanner}
+          onStart={startChosenRoute}
+          onClose={() => setShowChooser(false)}
+        />
+      )}
+      {showPlanner && plannerDraft && (
+        <RoutePlanner
+          initial={plannerDraft}
+          forGroup={isLive && isLeader}
+          onAddStop={(current) => { setPickingStop(current); setShowPlanner(false); setShowNavSearch(true); }}
+          onApply={applyPlan}
+          onClose={() => { setShowPlanner(false); setPlannerDraft(null); }}
+        />
       )}
 
       {/* Modals */}

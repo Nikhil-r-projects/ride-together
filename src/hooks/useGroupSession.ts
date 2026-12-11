@@ -458,6 +458,20 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
     setGroup(prev => prev ? { ...prev, waypoints: prev.waypoints?.filter(w => w.id !== id) } : prev);
   }, []);
 
+  /** Leader's trip plan: replace all stops with this ordered list (A → B → C). */
+  const replaceWaypoints = useCallback(async (stops: Omit<Waypoint, 'id'>[]) => {
+    if (!resolvedGroupId || !currentRiderId) return;
+    const { error: delError } = await supabase.from('waypoints').delete().eq('group_id', resolvedGroupId);
+    if (delError) throw new Error(delError.message);
+    if (stops.length) {
+      const { error: insError } = await supabase.from('waypoints').insert(stops.map((wp, i) => ({
+        group_id: resolvedGroupId, name: wp.name.slice(0, 120), lat: wp.lat, lng: wp.lng, type: wp.type, order_index: i, created_by: currentRiderId,
+      })));
+      if (insError) throw new Error(insError.message);
+    }
+    silentRefetch();
+  }, [resolvedGroupId, currentRiderId, silentRefetch]);
+
   const joinGroup = useCallback((code: string) => apiJoinGroup(code), []);
   const createGroup = useCallback((name: string, isPublic: boolean = false) => apiCreateGroup(name, undefined, isPublic), []);
 
@@ -487,6 +501,7 @@ export function useGroupSession({ groupId, groupCode }: UseGroupSessionOptions) 
     setDestination,
     addWaypoint,
     removeWaypoint,
+    replaceWaypoints,
     refetch: () => fetchGroupData(true)
   };
 }

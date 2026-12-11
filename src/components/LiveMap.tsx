@@ -17,6 +17,9 @@ export interface PickedPlace {
 interface LiveMapProps {
   /** extra buttons at the bottom of the left control column (e.g. SOS) */
   leftSlot?: ReactNode;
+  /** other road options (grey); tap one to pick it */
+  alternativeRoutes?: { index: number; geometry: [number, number][] }[];
+  onSelectAlternative?: (index: number) => void;
   /** the destination is a rider (follow mode) — their own marker is the target, so no pin */
   destinationIsRider?: boolean;
   riders: Rider[];
@@ -175,6 +178,8 @@ function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 // ---------------------------------------------------------------------------
 export function LiveMap({
   leftSlot,
+  alternativeRoutes,
+  onSelectAlternative,
   destinationIsRider,
   riders,
   currentUserId,
@@ -363,7 +368,7 @@ export function LiveMap({
     const firstSymbol = layers.slice(lastGeom + 1).find(l => l.type === "symbol" && !l.id.startsWith("rt-"))?.id;
     const add = (layer: maplibregl.AddLayerObject) => { if (!map.getLayer(layer.id)) map.addLayer(layer, firstSymbol); };
 
-    for (const id of ["rt-accuracy", "rt-route", "rt-route-straight"]) {
+    for (const id of ["rt-accuracy", "rt-route", "rt-route-straight", "rt-route-alt"]) {
       if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: EMPTY });
     }
     add({ id: "rt-accuracy-fill", type: "fill", source: "rt-accuracy", paint: { "fill-color": "#3b82f6", "fill-opacity": 0.12 } });
@@ -372,6 +377,12 @@ export function LiveMap({
       id: "rt-route-straight", type: "line", source: "rt-route-straight",
       layout: { "line-cap": "round" },
       paint: { "line-color": "#f59e0b", "line-width": 3, "line-dasharray": [2, 2] },
+    });
+    // other road options: grey, under the chosen (blue) one, tappable
+    add({
+      id: "rt-route-alt", type: "line", source: "rt-route-alt",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#94a3b8", "line-opacity": 0.9, "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 16, 8, 19, 14] },
     });
     add({
       id: "rt-route-casing", type: "line", source: "rt-route",
@@ -442,6 +453,31 @@ export function LiveMap({
       straight.setData(EMPTY);
     }
   }, [routeGeometry, showRoute, destination, waypoints, userLoc?.lat, userLoc?.lng, styleVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // alternative routes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || styleVersion === 0) return;
+    const src = map.getSource("rt-route-alt") as GeoJSONSource | undefined;
+    if (!src) return;
+    src.setData({
+      type: "FeatureCollection",
+      features: showRoute ? (alternativeRoutes || []).map(a => ({ ...lineFeature(a.geometry), properties: { index: a.index } })) : [],
+    });
+  }, [alternativeRoutes, showRoute, styleVersion]);
+
+  const altSelectRef = useRef(onSelectAlternative);
+  altSelectRef.current = onSelectAlternative;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const onClick = (e: maplibregl.MapLayerMouseEvent) => {
+      const idx = e.features?.[0]?.properties?.index;
+      if (typeof idx === "number") altSelectRef.current?.(idx);
+    };
+    map.on("click", "rt-route-alt", onClick);
+    return () => { map.off("click", "rt-route-alt", onClick); };
+  }, [styleVersion]);
 
   // accuracy halo
   useEffect(() => {
@@ -687,7 +723,7 @@ export function LiveMap({
     if (!map) return;
     let b: Bounds;
     if (routeGeometry?.length) {
-      const lngs = routeGeometry.map(p => p[0]), lats = routeGeometry.map(p => p[1]);
+      const lats = routeGeometry.map(p => p[0]), lngs = routeGeometry.map(p => p[1]); // geometry is [lat, lng]
       b = padBounds({ west: Math.min(...lngs), east: Math.max(...lngs), south: Math.min(...lats), north: Math.max(...lats) }, 2);
     } else {
       const v = map.getBounds();

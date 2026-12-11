@@ -21,8 +21,17 @@ interface RouteInfo {
   }>;
 }
 
+export interface RouteOptions {
+  /** ask for up to 3 different roads (only possible without stops in between) */
+  alternatives?: boolean;
+  avoidTolls?: boolean;
+  avoidHighways?: boolean;
+}
+
 export function useRouting() {
-  const [route, setRoute] = useState<RouteInfo | null>(null);
+  const [routes, setRoutes] = useState<RouteInfo[]>([]);
+  const [selected, setSelected] = useState(0);
+  const route: RouteInfo | null = routes[selected] ?? routes[0] ?? null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef(0);
@@ -30,7 +39,8 @@ export function useRouting() {
   const calculateRoute = useCallback(async (
     start: RoutePoint,
     end: RoutePoint,
-    waypoints: RoutePoint[] = []
+    waypoints: RoutePoint[] = [],
+    opts: RouteOptions = {}
   ): Promise<RouteInfo | null> => {
     const reqId = ++requestRef.current;
     setLoading(true);
@@ -45,10 +55,15 @@ export function useRouting() {
       ].join(';');
 
       // Free OSRM servers (no API key). If the first is down or rate-limited, try the next.
-      const query = `${coords}?overview=full&geometries=geojson&steps=true`;
+      const alt = opts.alternatives && waypoints.length === 0 ? "&alternatives=3" : "";
+      const exclude = [opts.avoidTolls && "toll", opts.avoidHighways && "motorway"].filter(Boolean).join(",");
+      const base = `${coords}?overview=full&geometries=geojson&steps=true${alt}`;
+      const query = exclude ? `${base}&exclude=${exclude}` : base;
       const servers = [
         `https://router.project-osrm.org/route/v1/driving/${query}`,
         `https://routing.openstreetmap.de/routed-car/route/v1/driving/${query}`,
+        // if a server can't do "avoid", still give a route rather than none
+        ...(exclude ? [`https://router.project-osrm.org/route/v1/driving/${base}`] : []),
       ];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let data: any = null;
@@ -73,9 +88,7 @@ export function useRouting() {
       }
       if (!data) throw lastError instanceof Error ? lastError : new Error('Routing unavailable');
 
-      const osrmRoute = data.routes[0];
-      
-      const routeInfo: RouteInfo = {
+      const toInfo = (osrmRoute: any): RouteInfo => ({
         distance: osrmRoute.distance,
         duration: osrmRoute.duration,
         geometry: osrmRoute.geometry.coordinates.map((coord: [number, number]) => [coord[1], coord[0]]),
@@ -91,10 +104,13 @@ export function useRouting() {
             }
           }))
         )
-      };
+      });
+      const all: RouteInfo[] = data.routes.map(toInfo);
+      const routeInfo = all[0];
 
       if (reqId !== requestRef.current) return routeInfo; // a newer request superseded this one
-      setRoute(routeInfo);
+      setRoutes(all);
+      setSelected(0);
       setLoading(false);
       return routeInfo;
     } catch (err) {
@@ -107,12 +123,19 @@ export function useRouting() {
 
   const clearRoute = useCallback(() => {
     requestRef.current++;
-    setRoute(null);
+    setRoutes([]);
+    setSelected(0);
     setError(null);
   }, []);
 
+  /** keep only the chosen road (after re-routing we don't want to offer stale alternatives) */
+  const selectRoute = useCallback((i: number) => setSelected(i), []);
+
   return {
     route,
+    routes,
+    selected,
+    selectRoute,
     loading,
     error,
     calculateRoute,

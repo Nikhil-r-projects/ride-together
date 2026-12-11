@@ -34,6 +34,7 @@ interface GroupContextValue {
   setDestination: (dest: { lat: number; lng: number; address: string } | null) => Promise<void>;
   addWaypoint: (wp: Omit<Waypoint, 'id'>) => Promise<void>;
   removeWaypoint: (id: string) => Promise<void>;
+  replaceWaypoints: (stops: Omit<Waypoint, 'id'>[]) => Promise<void>;
   refetch: () => Promise<void>;
 }
 
