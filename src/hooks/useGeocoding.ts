@@ -84,8 +84,8 @@ export function useGeocoding() {
       });
     };
 
-    const nominatim = async (): Promise<GeocodingResult[]> => {
-      const params = new URLSearchParams({ q, format: 'json', addressdetails: '1', limit: '8' });
+    const nominatim = async (text: string = q): Promise<GeocodingResult[]> => {
+      const params = new URLSearchParams({ q: text, format: 'json', addressdetails: '1', limit: '8' });
       if (userLocation) {
         params.set('viewbox', `${userLocation.lng - 1},${userLocation.lat + 1},${userLocation.lng + 1},${userLocation.lat - 1}`);
         params.set('bounded', '0');
@@ -104,6 +104,14 @@ export function useGeocoding() {
     const settled = await Promise.allSettled([photon(), nominatim()]);
     const all: GeocodingResult[] = [];
     for (const r of settled) if (r.status === 'fulfilled') all.push(...r.value);
+
+    // Nothing found (often a typo like "nandi hils"): retry with the longest word alone
+    if (all.length === 0) {
+      const longest = q.split(/\s+/).filter(w => w.length >= 4).sort((a, b) => b.length - a.length)[0];
+      if (longest && longest.toLowerCase() !== q.toLowerCase()) {
+        try { all.push(...await nominatim(longest)); } catch { /* ignore */ }
+      }
+    }
 
     // de-duplicate the same-named place listed twice nearby (e.g. a village and its hill)
     const unique: GeocodingResult[] = [];
