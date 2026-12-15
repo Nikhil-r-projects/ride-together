@@ -19,14 +19,15 @@ export function useAuthProviders(): AuthProviders {
     fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } })
       .then((r) => (r.ok ? r.json() : null))
       .then((s) => {
-        if (!alive || !s) return;
+        if (!alive) return;
+        if (!s) { setState((p) => ({ ...p, google: true, loaded: true })); return; }
         setState({
           google: !!s.external?.google,
           guest: !!(s.external?.anonymous_users ?? s.anonymous_users ?? true),
           loaded: true,
         });
       })
-      .catch(() => alive && setState((p) => ({ ...p, loaded: true })));
+      .catch(() => alive && setState((p) => ({ ...p, google: true, loaded: true }))); // can't check → still offer Google
     return () => { alive = false; };
   }, []);
   return state;
