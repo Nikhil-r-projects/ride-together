@@ -41,8 +41,9 @@ import { useRouting, formatDistance, formatDuration } from "@/hooks/useRouting";
 import { useWeather } from "@/hooks/useWeather";
 import { useGroupMessages, type ChatMessage } from "@/hooks/useGroupMessages";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
+import { routeChipsFor } from "@/lib/routeChips";
 import { Button } from "@/components/ui/button";
-import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag, TriangleAlert, Crown, Search } from "lucide-react";
+import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag, TriangleAlert, Crown, Search, MoreHorizontal, Hand } from "lucide-react";
 import type { Group, NavigationPoint, Waypoint } from "@/types";
 
 // Create mock data dynamically based on user's actual location
@@ -94,6 +95,7 @@ function SessionContent() {
   const [showChat, setShowChat] = useState(false);
   useEffect(() => { showChatRef.current = showChat; });
   const [showWaypoints, setShowWaypoints] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const recorder = useRideRecorder();
   const recorderStatusRef = useRef(recorder.status);
@@ -234,24 +236,7 @@ function SessionContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeKey, userPos != null, routeOpts.avoidTolls, routeOpts.avoidHighways, followLeader]);
 
-  // Time labels for each route option, placed where that road is furthest from the others
-  const routeChips = useMemo(() => {
-    if (routes.length < 2) return undefined;
-    const sample = (g: [number, number][]) => g.filter((_, i) => i % Math.max(1, Math.floor(g.length / 60)) === 0);
-    const samples = routes.map(r => sample(r.geometry));
-    const fmt = (sec: number) => { const m = Math.round(sec / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim(); };
-    return routes.map((r, i) => {
-      let best = samples[i][Math.floor(samples[i].length / 2)] ?? r.geometry[0];
-      let bestD = -1;
-      // skip the shared start/end of the roads
-      for (const p of samples[i].slice(Math.floor(samples[i].length * 0.15), Math.ceil(samples[i].length * 0.85))) {
-        let d = Infinity;
-        samples.forEach((o, j) => { if (j !== i) for (const q of o) d = Math.min(d, haversine({ lat: p[0], lng: p[1] }, { lat: q[0], lng: q[1] })); });
-        if (d > bestD) { bestD = d; best = p; }
-      }
-      return { index: i, lat: best[0], lng: best[1], label: fmt(r.duration), sub: `${(r.distance / 1000).toFixed(r.distance < 10000 ? 1 : 0)} km`, selected: i === selectedRoute };
-    });
-  }, [routes, selectedRoute]);
+  const routeChips = useMemo(() => routeChipsFor(routes, selectedRoute), [routes, selectedRoute]);
 
   const progress = useMemo(
     () => (route && userPos ? routeProgress(route, userPos) : null),
@@ -463,6 +448,20 @@ function SessionContent() {
       if (isLive && announce) send(`📍 I'm heading to ${dest.address}: ${mapsLink(dest)}`, 'location', dest).catch(() => {});
     }
   };
+
+  // Ride started from a place on the home map ("Ride here with friends"): make it the group destination
+  const pendingDestDone = useRef(false);
+  useEffect(() => {
+    if (pendingDestDone.current || !isLive || !group || !isLeader) return;
+    pendingDestDone.current = true;
+    let pending: NonNullable<Group['destination']> | null = null;
+    try { pending = JSON.parse(sessionStorage.getItem("ride-together:pending-dest") || "null"); } catch { /* ignore */ }
+    sessionStorage.removeItem("ride-together:pending-dest");
+    if (pending && !group.destination && typeof pending.lat === "number" && typeof pending.lng === "number") {
+      applyDestination({ lat: pending.lat, lng: pending.lng, address: String(pending.address || "Destination").slice(0, 200) });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, group?.id, isLeader]);
 
   // ---- Route choice & multi-stop planning (Google-Maps style) ----------------------------
   const startChosenRoute = async () => {
@@ -982,12 +981,6 @@ function SessionContent() {
           <button onClick={() => setShowNavSearch(true)} aria-label="Search a destination" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
             <Search className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
-          <button onClick={() => setShowHazard(true)} aria-label="Report a hazard" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-warning text-warning-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
-            <TriangleAlert className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
-          <button onClick={() => setShowCrew(true)} aria-label="Crew dashboard" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
-            {isLeader ? <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-primary" /> : <Users className="w-4 h-4 sm:w-5 sm:h-5" />}
-          </button>
           <button onClick={openChat} aria-label="Group chat" className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
             <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" />
             {unread > 0 && (
@@ -996,12 +989,9 @@ function SessionContent() {
               </span>
             )}
           </button>
-          {navigating && voice.supported && (
-            <button onClick={voice.toggle} aria-label={voice.enabled ? "Mute voice guidance" : "Unmute voice guidance"} className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
-              {voice.enabled ? <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" /> : <VolumeX className="w-4 h-4 sm:w-5 sm:h-5 text-muted-foreground" />}
-            </button>
-          )}
-          <AlertButton type="wait" onAlert={() => sendAlert('wait_for_me')} size="sm" />
+          <button onClick={() => setShowMore(true)} aria-label="More: wait for me, hazard, crew, voice" className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-secondary/90 backdrop-blur flex items-center justify-center shadow-lg active:scale-95 transition-transform touch-manipulation">
+            <MoreHorizontal className="w-5 h-5" />
+          </button>
         </div>
 
 
@@ -1154,6 +1144,32 @@ function SessionContent() {
           onApply={applyPlan}
           onClose={() => { setShowPlanner(false); setPlannerDraft(null); }}
         />
+      )}
+
+      {/* "More" menu: everything that isn't needed every second, in one place */}
+      {showMore && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setShowMore(false)} />
+          <div className="fixed inset-x-0 bottom-0 z-50 px-3 pb-[max(env(safe-area-inset-bottom),12px)] animate-slide-up" role="dialog" aria-label="More">
+            <div className="rounded-3xl bg-background shadow-2xl border border-border/60 p-4">
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { icon: <Hand className="w-6 h-6" />, label: "Wait for me", tone: "bg-amber-500/15 text-amber-500", on: () => sendAlert('wait_for_me') },
+                  { icon: <TriangleAlert className="w-6 h-6" />, label: "Report hazard", tone: "bg-warning/15 text-warning", on: () => setShowHazard(true) },
+                  { icon: isLeader ? <Crown className="w-6 h-6" /> : <Users className="w-6 h-6" />, label: "Crew", tone: "bg-secondary", on: () => setShowCrew(true) },
+                  ...(voice.supported ? [{ icon: voice.enabled ? <Volume2 className="w-6 h-6" /> : <VolumeX className="w-6 h-6" />, label: voice.enabled ? "Voice on" : "Voice off", tone: "bg-secondary", on: voice.toggle }] : []),
+                  { icon: <Share2 className="w-6 h-6" />, label: "Share my location", tone: "bg-secondary", on: handleShareLocation },
+                ].map(b => (
+                  <button key={b.label} onClick={() => { setShowMore(false); b.on(); }}
+                    className="h-24 rounded-2xl flex flex-col items-center justify-center gap-2 text-xs font-medium active:scale-95 transition-transform bg-secondary/40">
+                    <span className={`w-11 h-11 rounded-full flex items-center justify-center ${b.tone}`}>{b.icon}</span>
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </>
       )}
 
       {/* Modals */}

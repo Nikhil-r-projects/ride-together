@@ -22,6 +22,12 @@ interface LiveMapProps {
   onSelectAlternative?: (index: number) => void;
   /** time labels drawn on each route option; tapping an unselected one picks it */
   routeChips?: { index: number; lat: number; lng: number; label: string; sub?: string; selected: boolean }[];
+  /** on your own (home map): no "show whole group" button */
+  solo?: boolean;
+  /** px from the bottom for the blue re-centre button (to clear a bottom sheet) */
+  recenterBottom?: number;
+  /** px from the top for the left button column */
+  controlsTop?: number;
   /** the destination is a rider (follow mode) — their own marker is the target, so no pin */
   destinationIsRider?: boolean;
   riders: Rider[];
@@ -183,6 +189,9 @@ export function LiveMap({
   alternativeRoutes,
   onSelectAlternative,
   routeChips,
+  solo = false,
+  recenterBottom = 92,
+  controlsTop = 116,
   destinationIsRider,
   riders,
   currentUserId,
@@ -840,14 +849,14 @@ export function LiveMap({
       <div ref={containerRef} className="absolute inset-0 rt-map" />
 
       {/* Left control column (keeps clear of the speed/turn cards at the top) */}
-      <div className="absolute top-[116px] left-2 sm:left-3 z-[5] flex flex-col gap-2">
-        {/* Compass: needle points to real north; tap to reset */}
-        <button onClick={handleCompass} className={btn} aria-label={`Compass, map rotated ${Math.round(bearing)} degrees. Tap to face north`}>
+      <div className="absolute left-2 sm:left-3 z-[5] flex flex-col gap-2" style={{ top: controlsTop }}>
+        {/* Compass: only while the map is turned (like Google Maps); tap to face north */}
+        {(Math.abs(((bearing % 360) + 540) % 360 - 180) > 2 || orientation !== "north") && <button onClick={handleCompass} className={btn} aria-label={`Compass, map rotated ${Math.round(bearing)} degrees. Tap to face north`}>
           <svg width="22" height="22" viewBox="0 0 24 24" style={{ transform: `rotate(${-bearing}deg)`, transition: "transform 120ms linear" }}>
             <path d="M12 2 L16 12 L12 10.5 L8 12 Z" fill="#ef4444" />
             <path d="M12 22 L8 12 L12 13.5 L16 12 Z" fill="currentColor" opacity="0.55" />
           </svg>
-        </button>
+        </button>}
 
         <button onClick={handleLocate} className={cn(btn, followMode && "text-blue-500")} aria-label="My location (tap again for compass mode)">
           <LocateIcon className="w-5 h-5" />
@@ -857,9 +866,9 @@ export function LiveMap({
           <Layers className="w-5 h-5" />
         </button>
 
-        <button onClick={handleFocusGroup} className={btn} aria-label="Show whole group">
+        {!solo && <button onClick={handleFocusGroup} className={btn} aria-label="Show whole group">
           <Users className="w-5 h-5" />
-        </button>
+        </button>}
 
         {leftSlot}
 
@@ -929,7 +938,8 @@ export function LiveMap({
         <button
           onClick={handleLocate}
           aria-label="Re-centre on me"
-          className="absolute bottom-[92px] right-2 sm:right-3 z-[5] w-12 h-12 rounded-full bg-blue-500 text-white flex flex-col items-center justify-center shadow-lg active:scale-95 transition-transform"
+          style={{ bottom: recenterBottom }}
+          className="absolute right-2 sm:right-3 z-[5] w-12 h-12 rounded-full bg-blue-500 text-white flex flex-col items-center justify-center shadow-lg active:scale-95 transition-transform"
         >
           <Crosshair className="w-5 h-5" />
           <span className="text-[8px] font-bold leading-none mt-0.5">CENTRE</span>

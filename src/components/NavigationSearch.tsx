@@ -25,6 +25,8 @@ interface NavigationSearchProps {
   onClose: () => void;
   userLocation?: { lat: number; lng: number } | null;
   className?: string;
+  /** start with this text already searched (e.g. a category chip) */
+  initialQuery?: string;
 }
 
 // Load recent searches from localStorage
@@ -57,9 +59,10 @@ export function NavigationSearch({
   onGoToLocation,
   onClose,
   userLocation,
-  className 
+  className,
+  initialQuery = "",
 }: NavigationSearchProps) {
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [activeTab, setActiveTab] = useState<'search' | 'recent' | 'nearby'>('search');
   const [searchResults, setSearchResults] = useState<NavigationPoint[]>([]);
   const [recentSearches, setRecentSearches] = useState<NavigationPoint[]>([]);
