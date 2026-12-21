@@ -27,6 +27,26 @@ export const BEHIND_M = 1500;   // alert when someone is this far back
 const BACK_M = 700;             // ... and "caught up" once they're this close again
 export const levelFor = (m: number): GapLevel => (m >= BEHIND_M ? "far" : m >= 500 ? "warn" : "ok");
 
+/** Pure: each fresh rider's distance behind the front, smallest first (null if < 2 riders). */
+export function computePackGaps(
+  riders: RiderLike[], meId: string, leaderId: string | null | undefined,
+  destination: { lat: number; lng: number } | null | undefined, now: number,
+): { r: RiderLike; gap: number }[] | null {
+  const fresh = riders.filter(r => (r.location.lat || r.location.lng) && (r.id === meId || now - r.location.timestamp < FRESH_MS));
+  if (fresh.length < 2) return null;
+  let list: { r: RiderLike; gap: number }[];
+  if (destination) {
+    const toGo = fresh.map(r => ({ r, d: haversine(r.location, destination) }));
+    const best = Math.min(...toGo.map(x => x.d));
+    list = toGo.map(x => ({ r: x.r, gap: x.d - best }));
+  } else {
+    const head = fresh.find(r => r.id === leaderId);
+    if (!head) return null;
+    list = fresh.map(r => ({ r, gap: r.id === head.id ? 0 : haversine(r.location, head.location) }));
+  }
+  return list.sort((a, b) => a.gap - b.gap);
+}
+
 /**
  * "One red light and the pack is gone": how far each rider is behind the front of the group.
  * With a destination: measured as progress towards it. Without one: distance from the leader.
@@ -45,23 +65,9 @@ export function usePackGap(opts: {
   const now = Date.now();
   const key = riders.map(r => `${r.id}:${r.location.lat.toFixed(4)},${r.location.lng.toFixed(4)}:${Math.floor(r.location.timestamp / 30000)}`).join("|");
 
-  const gaps = useMemo(() => {
-    if (!enabled) return null;
-    const fresh = riders.filter(r => (r.location.lat || r.location.lng) && (r.id === meId || now - r.location.timestamp < FRESH_MS));
-    if (fresh.length < 2) return null;
-    let list: { r: RiderLike; gap: number }[];
-    if (destination) {
-      const toGo = fresh.map(r => ({ r, d: haversine(r.location, destination) }));
-      const best = Math.min(...toGo.map(x => x.d));
-      list = toGo.map(x => ({ r: x.r, gap: x.d - best }));
-    } else {
-      const head = fresh.find(r => r.id === leaderId);
-      if (!head) return null;
-      list = fresh.map(r => ({ r, gap: r.id === head.id ? 0 : haversine(r.location, head.location) }));
-    }
-    return list.sort((a, b) => a.gap - b.gap);
+  const gaps = useMemo(() => (enabled ? computePackGaps(riders, meId, leaderId, destination, now) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, key, meId, leaderId, destination?.lat, destination?.lng]);
+    [enabled, key, meId, leaderId, destination?.lat, destination?.lng]);
 
   // crossing alerts
   const state = useRef(new Map<string, { dropped: boolean; at: number }>());
