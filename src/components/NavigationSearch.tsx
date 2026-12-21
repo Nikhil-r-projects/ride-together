@@ -1,22 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, X, Clock, Locate, MapPin, WifiOff, Loader2, ArrowUpLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { 
-  Search, 
-  MapPin, 
-  Navigation2, 
-  Fuel, 
-  Coffee, 
-  X,
-  Clock,
-  Star,
-  Locate,
-  Loader2,
-  Hospital,
-  Car
-} from "lucide-react";
-import { useGeocoding, calculateDistance } from "@/hooks/useGeocoding";
+import { CATEGORIES, searchCategory, searchText, distanceKm, formatKm, type Category, type PlaceResult } from "@/lib/placeSearch";
 import type { NavigationPoint } from "@/types";
 
 interface NavigationSearchProps {
@@ -25,373 +10,300 @@ interface NavigationSearchProps {
   onClose: () => void;
   userLocation?: { lat: number; lng: number } | null;
   className?: string;
-  /** start with this text already searched (e.g. a category chip) */
+  /** start with this text already typed */
   initialQuery?: string;
+  /** start on a nearby category list (e.g. "fuel") */
+  initialCategory?: string;
 }
 
-// Load recent searches from localStorage
-function getRecentSearches(): NavigationPoint[] {
+// ---------------------------------------------------------------- recent places
+const RECENT_KEY = "recentSearches";
+type Recent = NavigationPoint & { kind?: string };
+function loadRecent(): Recent[] {
   try {
-    const stored = localStorage.getItem('recentSearches');
-    return stored ? JSON.parse(stored) : [];
-  } catch {
-    return [];
-  }
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(v) ? v.filter(p => typeof p?.lat === "number" && typeof p?.lng === "number" && typeof p?.name === "string").slice(0, 15) : [];
+  } catch { return []; }
+}
+function storeRecent(list: Recent[]) {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 15))); } catch { /* storage full/blocked */ }
+}
+const samePlace = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
+  Math.abs(a.lat - b.lat) < 0.0002 && Math.abs(a.lng - b.lng) < 0.0002;
+
+const KIND_EMOJI: [RegExp, string][] = [
+  [/petrol|fuel/i, "⛽"], [/restaurant|fast food|food/i, "🍽️"], [/café|cafe/i, "☕"], [/hospital|clinic|pharmacy/i, "🏥"],
+  [/atm|bank/i, "🏧"], [/hotel|guest|hostel/i, "🏨"], [/bike/i, "🔧"], [/parking/i, "🅿️"], [/market|mall|supermarket/i, "🛍️"],
+  [/hill|peak|viewpoint|fort|waterfall/i, "⛰️"], [/lake|dam/i, "🌊"], [/temple|worship/i, "🛕"], [/station|airport/i, "🚉"],
+  [/college|university|school/i, "🎓"], [/park/i, "🌳"], [/city|town|village|area|district|state/i, "🏙️"], [/road|highway/i, "🛣️"],
+];
+const emojiFor = (kind?: string) => (kind ? KIND_EMOJI.find(([re]) => re.test(kind))?.[1] : undefined);
+
+/** Bold the parts of the name that match what was typed (like Google). */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const words = query.toLowerCase().split(/[^a-z0-9]+/i).filter(w => w.length >= 1);
+  if (!words.length) return <>{text}</>;
+  const re = new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "ig");
+  return <>{text.split(re).map((part, i) => (i % 2 ? <b key={i} className="font-semibold text-foreground">{part}</b> : <Fragment key={i}>{part}</Fragment>))}</>;
 }
 
-// Save recent search to localStorage
-function saveRecentSearch(point: NavigationPoint) {
-  try {
-    const existing = getRecentSearches();
-    // Remove duplicates and add to front
-    const filtered = existing.filter(p => 
-      !(Math.abs(p.lat - point.lat) < 0.0001 && Math.abs(p.lng - point.lng) < 0.0001)
-    );
-    const updated = [point, ...filtered].slice(0, 10); // Keep last 10
-    localStorage.setItem('recentSearches', JSON.stringify(updated));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function NavigationSearch({ 
-  onSelectDestination, 
-  onGoToLocation,
-  onClose,
-  userLocation,
-  className,
-  initialQuery = "",
+/** Google-Maps-style search: type → instant list; or pick a category → what's nearest. */
+export function NavigationSearch({
+  onSelectDestination, onGoToLocation, onClose, userLocation, className, initialQuery = "", initialCategory,
 }: NavigationSearchProps) {
-  const [searchQuery, setSearchQuery] = useState(initialQuery);
-  const [activeTab, setActiveTab] = useState<'search' | 'recent' | 'nearby'>('search');
-  const [searchResults, setSearchResults] = useState<NavigationPoint[]>([]);
-  const [recentSearches, setRecentSearches] = useState<NavigationPoint[]>([]);
-  const [nearbyPlaces, setNearbyPlaces] = useState<{
-    fuel: NavigationPoint[];
-    cafe: NavigationPoint[];
-    hospital: NavigationPoint[];
-  }>({ fuel: [], cafe: [], hospital: [] });
-  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [query, setQuery] = useState(initialQuery);
+  const [category, setCategory] = useState<Category | null>(() => CATEGORIES.find(c => c.id === initialCategory) ?? null);
+  const [results, setResults] = useState<PlaceResult[]>([]);
+  const [resultsFor, setResultsFor] = useState<string>(""); // what the shown list belongs to
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [recent, setRecent] = useState<Recent[]>(loadRecent);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const { searchPlaces, searchNearbyPlaces, loading, error } = useGeocoding();
+  // Location is read through a ref: GPS updating every second must NOT restart the search
+  // (that was the bug where results kept disappearing and coming back).
+  const locRef = useRef(userLocation ?? null);
+  locRef.current = userLocation ?? null;
+  const hasLoc = !!userLocation;
 
-  // Load recent searches on mount
   useEffect(() => {
-    setRecentSearches(getRecentSearches());
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener("online", on); window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
   }, []);
 
-  // Debounced search; ignores answers that arrive after a newer search started
-  const searchSeq = useRef(0);
+  // ---- typing → search (debounced, cancels the previous request, keeps old results on screen)
+  const q = query.trim();
   useEffect(() => {
-    if (searchQuery.trim().length < 2) {
-      setSearchResults([]);
-      return;
-    }
-    const seq = ++searchSeq.current;
-    const timer = setTimeout(async () => {
-      const results = await searchPlaces(searchQuery, userLocation || undefined);
-      if (seq !== searchSeq.current) return;
-      setSearchResults(results.map(r => {
-        const distance = userLocation
-          ? calculateDistance(userLocation.lat, userLocation.lng, r.lat, r.lng)
-          : undefined;
-        const short = r.displayName.split(',').slice(1, 4).map(x => x.trim()).filter(Boolean).join(', ');
-        return {
-          lat: r.lat,
-          lng: r.lng,
-          name: r.name,
-          address: short || undefined,
-          distance,
-          eta: distance ? `~${Math.max(1, Math.round((distance / 45) * 60))} min` : undefined,
-        };
-      }));
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [searchQuery, searchPlaces, userLocation?.lat, userLocation?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (category) return;
+    if (q.length < 2) { setResults([]); setResultsFor(""); setLoading(false); setFailed(false); return; }
+    const ctrl = new AbortController();
+    const t = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const r = await searchText(q, locRef.current, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        setResults(r); setResultsFor(q); setFailed(false);
+      } catch {
+        if (!ctrl.signal.aborted) setFailed(true);
+      } finally {
+        if (!ctrl.signal.aborted) setLoading(false);
+      }
+    }, 280);
+    return () => { clearTimeout(t); ctrl.abort(); };
+  }, [q, category]);
 
-  // Load nearby places when tab is selected
+  // ---- category → nearest places (runs once per category, and once GPS first arrives)
   useEffect(() => {
-    if (activeTab === 'nearby' && userLocation && nearbyPlaces.fuel.length === 0) {
-      loadNearbyPlaces();
-    }
-  }, [activeTab, userLocation]);
+    if (!category) return;
+    const loc = locRef.current;
+    if (!loc) { setResults([]); return; }
+    const ctrl = new AbortController();
+    setLoading(true); setFailed(false); setResults([]); setResultsFor("");
+    searchCategory(category, loc, ctrl.signal)
+      .then(r => { if (!ctrl.signal.aborted) { setResults(r); setResultsFor(category.id); } })
+      .catch(() => { if (!ctrl.signal.aborted) setFailed(true); })
+      .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
+    return () => ctrl.abort();
+  }, [category, hasLoc]);
 
-  const loadNearbyPlaces = useCallback(async () => {
-    if (!userLocation) return;
-    
-    setNearbyLoading(true);
-    
-    try {
-      const [fuelResults, cafeResults, hospitalResults] = await Promise.all([
-        searchNearbyPlaces('fuel', userLocation, 15),
-        searchNearbyPlaces('cafe', userLocation, 10),
-        searchNearbyPlaces('hospital', userLocation, 20)
-      ]);
+  // distances follow you live without searching again
+  const rows = useMemo(() => results.map(r => ({ ...r, km: userLocation ? distanceKm(userLocation, r) : undefined })),
+    [results, userLocation?.lat, userLocation?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
 
-      const mapResults = (results: { lat: number; lng: number; name: string }[]): NavigationPoint[] => 
-        results.slice(0, 3).map(r => ({
-          lat: r.lat,
-          lng: r.lng,
-          name: r.name,
-          distance: calculateDistance(userLocation.lat, userLocation.lng, r.lat, r.lng),
-          eta: `~${Math.round(calculateDistance(userLocation.lat, userLocation.lng, r.lat, r.lng) * 2)} min`
-        }));
-
-      setNearbyPlaces({
-        fuel: mapResults(fuelResults),
-        cafe: mapResults(cafeResults),
-        hospital: mapResults(hospitalResults)
-      });
-    } catch (err) {
-      console.error('Failed to load nearby places:', err);
-    } finally {
-      setNearbyLoading(false);
-    }
-  }, [userLocation, searchNearbyPlaces]);
-
-  const handleSelect = (place: NavigationPoint) => {
-    saveRecentSearch(place);
-    onSelectDestination(place);
+  const pick = (p: PlaceResult) => {
+    const km = userLocation ? distanceKm(userLocation, p) : undefined;
+    const point: Recent = { lat: p.lat, lng: p.lng, name: p.name, address: p.address, kind: p.kind, distance: km };
+    const next = [point, ...recent.filter(r => !samePlace(r, p))];
+    setRecent(next); storeRecent(next);
+    onSelectDestination(point);
   };
+  const removeRecent = (p: Recent) => { const next = recent.filter(r => !samePlace(r, p)); setRecent(next); storeRecent(next); };
 
-  const filteredRecent = recentSearches.filter(p => 
-    !searchQuery || p.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const chooseCategory = (c: Category) => { setQuery(""); setCategory(c); inputRef.current?.blur(); };
+  const clearAll = () => { setQuery(""); setCategory(null); setResults([]); setResultsFor(""); inputRef.current?.focus(); };
+
+  const typing = !category && q.length >= 2;
+  const matchingRecent = q ? recent.filter(r => r.name.toLowerCase().includes(q.toLowerCase())).slice(0, 3) : [];
+  const stale = typing && resultsFor !== q; // list shown is from an earlier spelling — keep it, just dim a bit
 
   return (
-    <div className={cn(
-      "fixed inset-0 z-50 bg-background/95 backdrop-blur-xl animate-fade-in",
-      className
-    )}>
-      {/* Header */}
-      <div className="safe-area-top p-3 sm:p-4 border-b border-border/50">
-        <div className="flex items-center gap-2 sm:gap-3">
-          <Button variant="ghost" size="icon" onClick={onClose} className="shrink-0">
-            <X className="w-5 h-5" />
-          </Button>
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder="Search address, city, or place..."
-              value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); if (activeTab !== 'search') setActiveTab('search'); }}
-              onKeyDown={(e) => { if (e.key === 'Enter' && searchResults[0]) handleSelect(searchResults[0]); }}
-              enterKeyHint="search"
-              autoComplete="off"
-              className="pl-10 bg-secondary/50"
-              autoFocus
-            />
-            {loading && (
-              <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground animate-spin" />
+    <div className={cn("fixed inset-0 z-50 bg-background flex flex-col animate-fade-in", className)} role="dialog" aria-label="Search places">
+      {/* ---- search box */}
+      <div className="safe-area-top px-2 pt-2 pb-2 border-b border-border/60">
+        <div className="flex items-center gap-1">
+          <button onClick={onClose} aria-label="Back" className="w-11 h-11 flex items-center justify-center rounded-full active:bg-secondary">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="flex-1 h-12 rounded-full bg-secondary/70 flex items-center pl-4 pr-1 gap-2">
+            {category ? (
+              <button onClick={clearAll} className="flex-1 min-w-0 flex items-center gap-2 text-left">
+                <span className="text-lg leading-none">{category.emoji}</span>
+                <span className="truncate font-medium">{category.title} nearby</span>
+              </button>
+            ) : (
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter" && rows[0]) pick(rows[0]); }}
+                placeholder="Search for a place or address"
+                aria-label="Search for a place or address"
+                enterKeyHint="search"
+                autoComplete="off" autoCorrect="off" spellCheck={false}
+                autoFocus={!initialCategory}
+                className="flex-1 min-w-0 bg-transparent outline-none text-base placeholder:text-muted-foreground"
+              />
+            )}
+            {loading && <Loader2 className="w-4 h-4 animate-spin text-muted-foreground shrink-0" aria-label="Searching" />}
+            {(query || category) && (
+              <button onClick={clearAll} aria-label="Clear" className="w-9 h-9 flex items-center justify-center rounded-full text-muted-foreground active:bg-background/60">
+                <X className="w-4 h-4" />
+              </button>
             )}
           </div>
         </div>
 
-        {/* Tabs */}
-        <div className="flex gap-1 sm:gap-2 mt-3 sm:mt-4 overflow-x-auto">
-          {(['search', 'recent', 'nearby'] as const).map((tab) => (
-            <Button
-              key={tab}
-              variant={activeTab === tab ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab(tab)}
-              className="capitalize shrink-0 text-xs sm:text-sm"
-            >
-              {tab === 'search' && <Search className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />}
-              {tab === 'recent' && <Clock className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />}
-              {tab === 'nearby' && <MapPin className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />}
-              {tab}
-            </Button>
-          ))}
-        </div>
+        {/* ---- category chips */}
+        {!typing && (
+          <div className="flex gap-2 overflow-x-auto no-scrollbar mt-2 px-1">
+            {CATEGORIES.map(c => (
+              <button key={c.id} onClick={() => chooseCategory(c)}
+                className={cn("h-8 px-3 rounded-full border text-sm whitespace-nowrap shrink-0 active:scale-95 transition",
+                  category?.id === c.id ? "bg-primary text-primary-foreground border-primary" : "border-border bg-background")}>
+                {c.emoji} {c.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2">
-        {/* Go to my location button */}
-        <button
-          onClick={onGoToLocation}
-          className="w-full glass-card p-3 sm:p-4 flex items-center gap-3 hover:bg-primary/10 transition-colors touch-manipulation"
-        >
-          <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-            <Locate className="w-5 h-5 text-primary" />
-          </div>
-          <div className="flex-1 text-left min-w-0">
-            <p className="font-medium text-foreground">Go to My Location</p>
-            <p className="text-sm text-muted-foreground truncate">Center map on your position</p>
-          </div>
-          <Navigation2 className="w-5 h-5 text-primary shrink-0" />
-        </button>
-
-        {/* Error message */}
-        {error && (
-          <div className="glass-card p-3 bg-destructive/10 border-destructive/20">
-            <p className="text-sm text-destructive">{error}</p>
+      {/* ---- content */}
+      <div className="flex-1 overflow-y-auto overscroll-contain">
+        {!online && (
+          <div className="mx-4 mt-3 rounded-xl bg-secondary/60 p-3 text-sm flex gap-2 items-start">
+            <WifiOff className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>You're offline. Search needs internet — your recent places still work.</span>
           </div>
         )}
 
-        {/* Search Results */}
-        {activeTab === 'search' && searchQuery.length >= 2 && (
-          <div className="space-y-2">
-            {loading ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-              </div>
-            ) : searchResults.length > 0 ? (
-              searchResults.map((place, index) => (
-                <PlaceCard key={index} place={place} onSelect={handleSelect} />
-              ))
-            ) : (
-              <div className="text-center text-muted-foreground py-8 space-y-1">
-                <p>No places found for "{searchQuery}"</p>
-                <p className="text-xs">Try the full name or add the town, e.g. "Devarayanadurga, Tumakuru".</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'search' && searchQuery.length < 2 && (
-          <p className="text-center text-muted-foreground py-8 text-sm">
-            Type at least 2 characters to search
-          </p>
-        )}
-
-        {/* Recent Searches */}
-        {activeTab === 'recent' && (
-          <div className="space-y-2">
-            <h3 className="text-xs uppercase tracking-wider text-muted-foreground mb-3">
-              Recent Destinations
-            </h3>
-            {filteredRecent.length > 0 ? (
-              filteredRecent.map((place, index) => (
-                <PlaceCard key={index} place={place} onSelect={handleSelect} showStar />
-              ))
-            ) : (
-              <p className="text-center text-muted-foreground py-8 text-sm">
-                No recent searches yet
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* Nearby Places */}
-        {activeTab === 'nearby' && (
-          <div className="space-y-4">
-            {nearbyLoading ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-                <span className="ml-2 text-muted-foreground">Finding nearby places...</span>
-              </div>
-            ) : !userLocation ? (
-              <p className="text-center text-muted-foreground py-8 text-sm">
-                Enable location to find nearby places
-              </p>
-            ) : (
+        {/* nothing typed: your location + recents */}
+        {!typing && !category && (
+          <>
+            <Row icon={<Locate className="w-5 h-5 text-blue-500" />} iconBg="bg-blue-500/15" title="Your location" sub="Show where you are on the map" onClick={onGoToLocation} />
+            {recent.length > 0 ? (
               <>
-                <NearbySection
-                  title="Gas Stations"
-                  icon={<Fuel className="w-4 h-4" />}
-                  places={nearbyPlaces.fuel}
-                  onSelect={handleSelect}
-                  iconType="fuel"
-                />
-                <NearbySection
-                  title="Cafes & Rest Stops"
-                  icon={<Coffee className="w-4 h-4" />}
-                  places={nearbyPlaces.cafe}
-                  onSelect={handleSelect}
-                  iconType="rest"
-                />
-                <NearbySection
-                  title="Hospitals"
-                  icon={<Hospital className="w-4 h-4" />}
-                  places={nearbyPlaces.hospital}
-                  onSelect={handleSelect}
-                  iconType="hospital"
-                />
+                <div className="flex items-center justify-between px-4 pt-4 pb-1">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Recent</p>
+                  <button onClick={() => { setRecent([]); storeRecent([]); }} className="text-xs text-primary">Clear all</button>
+                </div>
+                {recent.map(p => (
+                  <Row key={`${p.lat},${p.lng}`} icon={<Clock className="w-5 h-5 text-muted-foreground" />} title={p.name}
+                    sub={[p.kind, p.address].filter(Boolean).join(" · ")}
+                    right={userLocation ? formatKm(distanceKm(userLocation, p)) : undefined}
+                    onClick={() => pick(p)} onRemove={() => removeRecent(p)} />
+                ))}
               </>
+            ) : (
+              <p className="px-6 py-10 text-center text-sm text-muted-foreground">Search for a place, or tap a category above to see what's nearby.</p>
             )}
+          </>
+        )}
+
+        {/* typing: recent matches first, then results */}
+        {typing && (
+          <div className={cn(stale && rows.length > 0 && "opacity-60 transition-opacity")}>
+            {matchingRecent.map(p => (
+              <Row key={`r${p.lat},${p.lng}`} icon={<Clock className="w-5 h-5 text-muted-foreground" />} title={<Highlight text={p.name} query={q} />}
+                sub={[p.kind, p.address].filter(Boolean).join(" · ")}
+                right={userLocation ? formatKm(distanceKm(userLocation, p)) : undefined} onClick={() => pick(p)} />
+            ))}
+            {rows.filter(r => !matchingRecent.some(m => samePlace(m, r))).map(r => (
+              <Row key={`${r.lat},${r.lng},${r.name}`}
+                icon={emojiFor(r.kind) ? <span className="text-lg">{emojiFor(r.kind)}</span> : <MapPin className="w-5 h-5 text-muted-foreground" />}
+                title={<Highlight text={r.name} query={q} />}
+                sub={[r.kind, r.address].filter(Boolean).join(" · ")}
+                right={r.km != null ? formatKm(r.km) : undefined}
+                onClick={() => pick(r)}
+                onFill={() => { setQuery(r.name + " "); inputRef.current?.focus(); }}
+              />
+            ))}
+            {!loading && !stale && rows.length === 0 && !failed && online && (
+              <div className="px-6 py-10 text-center text-sm text-muted-foreground space-y-1">
+                <p>No places found for “{q}”.</p>
+                <p className="text-xs">Check the spelling, or add the town — e.g. “KR Market, Bengaluru”.</p>
+              </div>
+            )}
+            {failed && online && <p className="px-6 py-10 text-center text-sm text-muted-foreground">Search didn't answer. Check your internet and try again.</p>}
+            {loading && rows.length === 0 && <Skeleton />}
           </div>
         )}
+
+        {/* category: nearest first */}
+        {category && (
+          <>
+            {!hasLoc && <p className="px-6 py-10 text-center text-sm text-muted-foreground">Turn on location to see {category.title.toLowerCase()} near you.</p>}
+            {hasLoc && loading && rows.length === 0 && <Skeleton />}
+            {rows.map(r => (
+              <Row key={`${r.lat},${r.lng},${r.name}`}
+                icon={<span className="text-lg">{category.emoji}</span>}
+                title={r.name}
+                sub={[r.kind !== r.name ? r.kind : undefined, r.address].filter(Boolean).join(" · ")}
+                right={r.km != null ? formatKm(r.km) : undefined}
+                onClick={() => pick(r)} />
+            ))}
+            {hasLoc && !loading && rows.length === 0 && !failed && <p className="px-6 py-10 text-center text-sm text-muted-foreground">No {category.title.toLowerCase()} found within 20 km.</p>}
+            {failed && <p className="px-6 py-10 text-center text-sm text-muted-foreground">Couldn't load nearby places. Check your internet and try again.</p>}
+          </>
+        )}
+        <div className="h-8" />
       </div>
     </div>
   );
 }
 
-interface NearbySectionProps {
-  title: string;
-  icon: React.ReactNode;
-  places: NavigationPoint[];
-  onSelect: (place: NavigationPoint) => void;
-  iconType: 'fuel' | 'rest' | 'hospital';
-}
-
-function NearbySection({ title, icon, places, onSelect, iconType }: NearbySectionProps) {
-  if (places.length === 0) {
-    return (
-      <div>
-        <h3 className="text-xs uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-          {icon} {title}
-        </h3>
-        <p className="text-sm text-muted-foreground pl-6">No {title.toLowerCase()} found nearby</p>
-      </div>
-    );
-  }
-
+function Row({ icon, iconBg, title, sub, right, onClick, onRemove, onFill }: {
+  icon: React.ReactNode; iconBg?: string; title: React.ReactNode; sub?: string; right?: string;
+  onClick: () => void; onRemove?: () => void; onFill?: () => void;
+}) {
   return (
-    <div>
-      <h3 className="text-xs uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-        {icon} {title}
-      </h3>
-      <div className="space-y-2">
-        {places.map((place, index) => (
-          <PlaceCard key={index} place={place} onSelect={onSelect} icon={iconType} />
-        ))}
-      </div>
+    <div className="flex items-center gap-3 pl-4 pr-2 min-h-[64px] border-b border-border/40 active:bg-secondary/60">
+      <button onClick={onClick} className="flex-1 min-w-0 flex items-center gap-3 py-2.5 text-left">
+        <span className={cn("w-10 h-10 rounded-full flex items-center justify-center shrink-0", iconBg ?? "bg-secondary")}>{icon}</span>
+        <span className="flex-1 min-w-0">
+          <span className="block truncate text-[15px] text-foreground/90">{title}</span>
+          {sub && <span className="block truncate text-xs text-muted-foreground mt-0.5">{sub}</span>}
+        </span>
+        {right && <span className="text-xs text-muted-foreground shrink-0 tabular-nums">{right}</span>}
+      </button>
+      {onRemove && (
+        <button onClick={onRemove} aria-label="Remove from recent" className="w-9 h-9 flex items-center justify-center text-muted-foreground rounded-full">
+          <X className="w-4 h-4" />
+        </button>
+      )}
+      {onFill && (
+        <button onClick={onFill} aria-label="Use this name in the search box" className="w-9 h-9 flex items-center justify-center text-muted-foreground rounded-full">
+          <ArrowUpLeft className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 }
 
-interface PlaceCardProps {
-  place: NavigationPoint;
-  onSelect: (place: NavigationPoint) => void;
-  showStar?: boolean;
-  icon?: 'fuel' | 'rest' | 'hospital';
-}
-
-function PlaceCard({ place, onSelect, showStar, icon }: PlaceCardProps) {
-  const IconComponent = icon === 'fuel' ? Fuel : icon === 'rest' ? Coffee : icon === 'hospital' ? Hospital : MapPin;
-  
+function Skeleton() {
   return (
-    <button
-      onClick={() => onSelect(place)}
-      className="w-full glass-card p-3 sm:p-4 flex items-center gap-3 hover:bg-secondary/80 transition-colors text-left touch-manipulation"
-    >
-      <div className={cn(
-        "w-10 h-10 rounded-full flex items-center justify-center shrink-0",
-        icon === 'fuel' ? "bg-warning/20" : 
-        icon === 'rest' ? "bg-success/20" : 
-        icon === 'hospital' ? "bg-destructive/20" :
-        "bg-primary/20"
-      )}>
-        <IconComponent className={cn(
-          "w-5 h-5",
-          icon === 'fuel' ? "text-warning" : 
-          icon === 'rest' ? "text-success" : 
-          icon === 'hospital' ? "text-destructive" :
-          "text-primary"
-        )} />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="font-medium text-foreground truncate">{place.name}</p>
-        {place.address && <p className="text-xs text-muted-foreground truncate">{place.address}</p>}
-        <p className="text-sm text-muted-foreground truncate">
-          {place.distance !== undefined ? `${place.distance.toFixed(1)} km away` : 'Distance unknown'}
-          {place.eta && ` • ${place.eta}`}
-        </p>
-      </div>
-      {showStar && <Star className="w-4 h-4 text-accent shrink-0" />}
-      <Navigation2 className="w-4 h-4 text-muted-foreground shrink-0" />
-    </button>
+    <div aria-hidden="true">
+      {[0, 1, 2, 3].map(i => (
+        <div key={i} className="flex items-center gap-3 px-4 min-h-[64px] border-b border-border/40">
+          <span className="w-10 h-10 rounded-full bg-secondary animate-pulse" />
+          <span className="flex-1 space-y-2">
+            <span className="block h-3.5 w-2/3 rounded bg-secondary animate-pulse" />
+            <span className="block h-2.5 w-1/2 rounded bg-secondary/70 animate-pulse" />
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }
+

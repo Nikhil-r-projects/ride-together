@@ -24,6 +24,7 @@ import { getCurrentRide, setCurrentRide } from "@/lib/currentRide";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { routeChipsFor } from "@/lib/routeChips";
 import { isNativeApp } from "@/lib/native";
+import { CATEGORIES } from "@/lib/placeSearch";
 import { useInstallPrompt, promptInstall } from "@/lib/pwa";
 import type { NavigationPoint, Rider } from "@/types";
 
@@ -125,15 +126,7 @@ function GoogleG() {
 }
 
 // ------------------------------------------------------------------ the map
-const CHIPS = [
-  { label: "⛽ Petrol", q: "petrol pump" },
-  { label: "🍽️ Food", q: "restaurant" },
-  { label: "☕ Cafés", q: "cafe" },
-  { label: "🏥 Hospitals", q: "hospital" },
-  { label: "🏧 ATMs", q: "atm" },
-  { label: "🏨 Hotels", q: "hotel" },
-  { label: "🔧 Bike repair", q: "motorcycle repair" },
-];
+
 
 type Mode = "browse" | "place" | "routes" | "nav";
 
@@ -151,7 +144,7 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
   const [mode, setMode] = useState<Mode>("browse");
   const [place, setPlace] = useState<Place | null>(null);
   const [stops, setStops] = useState<Place[]>([]);
-  const [search, setSearch] = useState<{ q: string; forStop?: PlanStop[] } | null>(null);
+  const [search, setSearch] = useState<{ q: string; cat?: string; forStop?: PlanStop[] } | null>(null);
   const [planner, setPlanner] = useState<PlanStop[] | null>(null);
   const [follow, setFollow] = useState(true);
   const [sheet, setSheet] = useState<null | "join" | "account" | "history" | "name">(null);
@@ -223,7 +216,8 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
     const forStop = search?.forStop;
     setSearch(null);
     if (forStop) { setPlanner([...forStop, { name: pt.name, lat: pt.lat, lng: pt.lng }]); return; }
-    openPlace({ lat: pt.lat, lng: pt.lng, name: pt.name, address: pt.address });
+    const kind = (pt as NavigationPoint & { kind?: string }).kind;
+    openPlace({ lat: pt.lat, lng: pt.lng, name: pt.name, address: [kind, pt.address].filter(Boolean).join(" · ") || undefined });
   };
   const pickOnMap = (p: PickedPlace) => {
     if (mode === "nav" || mode === "routes") return;
@@ -357,10 +351,10 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
           </div>
           {mode === "browse" && (
             <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-3 px-3 pb-1">
-              {CHIPS.map(c => (
-                <button key={c.q} onClick={() => setSearch({ q: c.q })}
+              {CATEGORIES.map(c => (
+                <button key={c.id} onClick={() => setSearch({ q: "", cat: c.id })}
                   className="h-8 px-3 rounded-full bg-background shadow border border-border/60 text-sm whitespace-nowrap active:scale-95 transition-transform">
-                  {c.label}
+                  {c.emoji} {c.label}
                 </button>
               ))}
             </div>
@@ -551,6 +545,7 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
         <div className="absolute inset-0 z-40">
           <NavigationSearch
             initialQuery={search.q}
+            initialCategory={search.cat}
             onSelectDestination={pickFromSearch}
             onGoToLocation={() => { setSearch(null); setFollow(true); }}
             onClose={() => { const f = search.forStop; setSearch(null); if (f) setPlanner(f); }}
