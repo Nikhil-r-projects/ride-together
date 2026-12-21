@@ -1,4 +1,5 @@
 {
+  "buildCommand": "npm run build:verified",
   "rewrites": [
     {
       "source": "/((?!assets/|sw.js|manifest.webmanifest|.*\\.(?:png|ico|svg|txt)$).*)",
