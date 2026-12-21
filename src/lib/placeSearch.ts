@@ -194,12 +194,19 @@ export async function searchCategory(cat: Category, loc: { lat: number; lng: num
 
   const overpass = async (radiusM: number) => {
     const body = `[out:json][timeout:15];(${cat.osm.map(s => `nwr${s}(around:${radiusM},${loc.lat},${loc.lng});`).join("")});out center tags 60;`;
-    const res = await fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST", signal,
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `data=${encodeURIComponent(body)}`,
-    });
-    if (!res.ok) throw new Error("overpass");
+    // main free server, then a mirror when it's busy
+    let res: Response | null = null;
+    for (const host of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
+      try {
+        const r = await fetch(host, {
+          method: "POST", signal,
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: `data=${encodeURIComponent(body)}`,
+        });
+        if (r.ok) { res = r; break; }
+      } catch (e) { if (signal?.aborted) throw e; }
+    }
+    if (!res) throw new Error("overpass");
     const els = ((await res.json()) as { elements: OverpassEl[] }).elements;
     return els.map((e): PlaceResult | null => {
       const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon;
