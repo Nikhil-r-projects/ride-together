@@ -151,6 +151,7 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
   const [pendingStart, setPendingStart] = useState(false);
   const [busy, setBusy] = useState<null | "start" | "join">(null);
   const [code, setCode] = useState("");
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   // ---------------------------------------------------------------- routing
   const { route, routes, selected, selectRoute, loading: routing, calculateRoute, clearRoute } = useRouting();
@@ -273,12 +274,14 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
     const n = needName();
     if (!n || code.length < 4) return;
     setBusy("join");
+    setJoinError(null);
+    if (!navigator.onLine) { setJoinError("You're offline. Connect to the internet to join."); setBusy(null); return; }
     try {
       const { groupId } = await joinGroup(code, n);
       setCurrentRide({ groupId });
       navigate(`/session?groupId=${groupId}`, { replace: true });
     } catch (e) {
-      toast({ title: "Couldn't join", description: (e as Error).message, variant: "destructive" });
+      setJoinError((e as Error).message || "Couldn't join that ride. Check the code and try again.");
       setBusy(null);
     }
   };
@@ -508,11 +511,13 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
           <p className="text-sm text-muted-foreground mb-3">Type the 6-letter code your friend shared.</p>
           <input
             autoFocus inputMode="text" autoCapitalize="characters" aria-label="Ride code"
-            value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))}
+            value={code} onChange={e => { setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); setJoinError(null); }}
+            aria-invalid={!!joinError} aria-describedby={joinError ? "join-error" : undefined}
             onKeyDown={e => e.key === "Enter" && joinRide()}
             placeholder="ABC123"
             className="w-full h-14 rounded-2xl bg-secondary text-center font-mono text-2xl tracking-[0.4em] uppercase outline-none focus:ring-2 focus:ring-primary"
           />
+          {joinError && <p id="join-error" role="alert" className="mt-2 text-sm text-destructive">{joinError}</p>}
           <button onClick={joinRide} disabled={code.length < 4 || busy !== null}
             className="mt-3 w-full h-12 rounded-full bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
             {busy === "join" ? <Loader2 className="w-5 h-5 animate-spin" /> : "Join ride"}
@@ -617,6 +622,13 @@ function AccountSheet({ account, avatar, name, onName, onHistory, onClose, onSig
         {isAdmin && <Row icon={<ShieldCheck className="w-5 h-5" />} label="Admin dashboard" onClick={() => navigate("/admin")} />}
         <Row icon={<LogOut className="w-5 h-5" />} label={account ? "Sign out" : "Sign in with Google"} onClick={onSignOut} />
       </div>
+      <p className="mt-3 text-center text-[11px] text-muted-foreground">
+        Version {__APP_VERSION__.slice(2, 12)} · updated {(() => {
+          const v = __APP_VERSION__; // YYYYMMDDHHMMSS (UTC), set at build time
+          const d = new Date(Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8), +v.slice(8, 10), +v.slice(10, 12)));
+          return isNaN(d.getTime()) ? "—" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+        })()}
+      </p>
     </BottomCard>
   );
 }
