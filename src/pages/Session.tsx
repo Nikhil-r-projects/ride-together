@@ -42,6 +42,8 @@ import { useWeather } from "@/hooks/useWeather";
 import { useGroupMessages, type ChatMessage } from "@/hooks/useGroupMessages";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { routeChipsFor } from "@/lib/routeChips";
+import { usePackGap, levelFor } from "@/hooks/usePackGap";
+import { useCrashDetection } from "@/hooks/useCrashDetection";
 import { Button } from "@/components/ui/button";
 import { ChevronUp, ChevronDown, Users, MessageCircle, History, Route, Loader2, AlertTriangle, Volume2, VolumeX, X, Navigation, Plus, Share2, Pause, Play, Square, WifiOff, RefreshCw, Sun, Flag, TriangleAlert, Crown, Search, MoreHorizontal, Hand } from "lucide-react";
 import type { Group, NavigationPoint, Waypoint } from "@/types";
@@ -380,14 +382,14 @@ function SessionContent() {
 
   const mapsLink = (p: { lat: number; lng: number }) => `https://maps.google.com/?q=${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
 
-  const sendAlert = async (type: 'sos' | 'wait_for_me') => {
+  const sendAlert = async (type: 'sos' | 'wait_for_me', reason?: string) => {
     const isSos = type === 'sos';
     if (!isLive) {
       toast({ title: isSos ? "🚨 SOS (demo)" : "✋ Wait alert (demo)", description: "Start or join a ride to alert real riders.", variant: isSos ? "destructive" : "default" });
       return;
     }
     try {
-      const text = isSos ? "Needs help!" : "Wait for me!";
+      const text = reason || (isSos ? "Needs help!" : "Wait for me!");
       const offlineNow = !navigator.onLine;
       await send(userPos ? `${text} ${mapsLink(userPos)}` : text, type, userPos);
       if (offlineNow) {
@@ -695,6 +697,48 @@ function SessionContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destination?.lat, destination?.lng, activeRiders.map(r => `${r.id}${r.location.lat.toFixed(4)}${r.location.lng.toFixed(4)}`).join("|"), currentUserId]);
 
+  // "One red light and the pack is gone": how far behind the front each rider is, with alerts
+  const packGap = usePackGap({
+    riders: activeRiders,
+    meId: currentUserId,
+    leaderId: activeGroup.leaderId,
+    destination: activeGroup.destination ?? destination,
+    enabled: isLive,
+    onDropped: ({ name, gap, isMe }) => {
+      const km = (gap / 1000).toFixed(1);
+      if (isMe) {
+        toast({ title: `🐢 You're ${km} km behind the pack`, description: "No rush — the crew can see you. Tap ✋ Wait for me in More if you need them to stop." });
+        voice.speak(`You are ${km} kilometres behind the group`, true, true);
+      } else {
+        toast({ title: `⚠️ ${name} is ${km} km behind`, description: isLeader ? "Consider slowing down or waiting at a safe spot." : "They've dropped back from the pack." });
+        alertFeedback('wait');
+        if (isLeader) voice.speak(`${name} is ${km} kilometres behind. Consider waiting.`, true, true);
+      }
+    },
+    onCaughtUp: ({ name, isMe }) => {
+      toast({ title: isMe ? "👍 You're back with the pack" : `👍 ${name} caught up` });
+    },
+  });
+  const [packOpen, setPackOpen] = useState(false);
+
+  // Crash detection: hard jolt while riding + then stopped → "Are you OK?" → auto SOS after 30 s
+  const [crashCountdown, setCrashCountdown] = useState<number | null>(null);
+  useCrashDetection(isLive && settings.crashDetect, geolocation.speed, () => {
+    if (crashCountdown == null && !sosAlert) setCrashCountdown(30);
+  });
+  useEffect(() => {
+    if (crashCountdown == null) return;
+    if (crashCountdown <= 0) {
+      setCrashCountdown(null);
+      sendAlert('sos', "Possible crash detected — not responding!");
+      return;
+    }
+    if (crashCountdown % 5 === 0) alertFeedback('sos');
+    const t = setTimeout(() => setCrashCountdown(c => (c == null ? c : c - 1)), 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crashCountdown]);
+
   const recording = recorder.status !== 'idle';
 
   // Hazards reported in the last 3 hours, pinned on the map
@@ -939,6 +983,22 @@ function SessionContent() {
               </button>
             </div>
           )}
+          {packGap && (packGap.iAmFront ? packGap.spread >= 500 : packGap.myGap >= 300) && (() => {
+            const m = packGap.iAmFront ? packGap.spread : packGap.myGap;
+            const lvl = levelFor(m);
+            const tone = lvl === "far" ? "bg-destructive text-destructive-foreground" : lvl === "warn" ? "bg-amber-500 text-black" : "bg-emerald-600 text-white";
+            return (
+              <button onClick={() => setPackOpen(o => !o)} className={`rounded-2xl px-3 py-1.5 shadow-lg pointer-events-auto text-left ${tone}`} aria-label="How far the pack is spread">
+                <span className="font-display font-bold text-xl tabular-nums leading-none">{(m / 1000).toFixed(1)}</span>
+                <span className="text-xs font-semibold ml-1">km {packGap.iAmFront ? "pack spread" : "behind"}</span>
+                {packOpen && (
+                  <span className="block text-[11px] mt-1 opacity-90">
+                    {packGap.iAmFront ? `Last: ${packGap.lastRider?.name}` : `Front: ${packGap.frontName}`} · {packGap.counted} riders with signal
+                  </span>
+                )}
+              </button>
+            );
+          })()}
           {hud.groupGap && gapInfo && (
             <div className="glass-card px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
               <span className="font-display font-bold text-sm text-primary">P{gapInfo.pos}</span>
@@ -1087,6 +1147,21 @@ function SessionContent() {
           </div>
         )}
       </div>
+
+      {/* Possible crash: ask first, then SOS automatically */}
+      {crashCountdown != null && (
+        <div className="fixed inset-0 z-[95] bg-black/95 text-white flex flex-col items-center justify-center p-6 text-center animate-fade-in" role="alertdialog" aria-label="Possible crash">
+          <div className="text-6xl mb-3">🏍️💥</div>
+          <p className="font-display text-3xl font-bold">Are you OK?</p>
+          <p className="mt-2 text-base opacity-80">It looks like you may have crashed.</p>
+          <p className="mt-6 font-display text-7xl font-bold tabular-nums text-destructive">{crashCountdown}</p>
+          <p className="text-sm opacity-80">SOS goes to your crew automatically</p>
+          <div className="mt-8 w-full max-w-xs space-y-3">
+            <button onClick={() => setCrashCountdown(null)} className="w-full h-16 rounded-2xl bg-emerald-500 text-black font-bold text-xl">I'm OK</button>
+            <button onClick={() => { setCrashCountdown(null); sendAlert('sos', "Crash — needs help!"); }} className="w-full h-12 rounded-2xl border border-white/40 font-semibold">Send SOS now</button>
+          </div>
+        </div>
+      )}
 
       {/* Incoming SOS: full-screen alarm until someone acknowledges it */}
       {sosAlert && (

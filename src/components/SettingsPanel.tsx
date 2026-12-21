@@ -4,8 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
   X, Gauge, Navigation, CloudSun, LayoutGrid, Zap, Users, Volume2, Sun, Battery, CircleDot,
-  Bell, Vibrate, Sparkles, MessageSquareText, Download, UserRound, Trash2, LogOut, RotateCcw, Shield, Smartphone,
-} from "lucide-react";
+  Bell, Vibrate, Sparkles, MessageSquareText, Download, UserRound, Trash2, LogOut, RotateCcw, Shield, Smartphone, ShieldAlert } from "lucide-react";
 import { useSettings, resetSettings, type RideSettings } from "@/lib/settings";
 import { useInstallPrompt, promptInstall } from "@/lib/pwa";
 import { supabase } from "@/integrations/supabase/client";
@@ -115,6 +114,9 @@ export function SettingsPanel({ onClose, className }: SettingsPanelProps) {
           </Row>
           <Row icon={<MessageSquareText className="w-4 h-4" />} label="Read messages aloud" hint="Hear the group's chat without touching your phone">
             <Switch checked={settings.readAloud} onCheckedChange={v => set({ readAloud: v })} />
+          </Row>
+          <Row icon={<ShieldAlert className="w-4 h-4" />} label="Crash detection" hint="After a hard fall it asks “Are you OK?”, then sends SOS in 30 s">
+            <Switch checked={settings.crashDetect} onCheckedChange={v => set({ crashDetect: v })} />
           </Row>
           <Row icon={<Sun className="w-4 h-4" />} label="Keep screen on" hint="Needed for GPS to keep tracking">
             <Switch checked={settings.keepScreenOn} onCheckedChange={v => set({ keepScreenOn: v })} />
