@@ -125,7 +125,10 @@ export function NavigationSearch({
   const clearAll = () => { setQuery(""); setCategory(null); setResults([]); setResultsFor(""); inputRef.current?.focus(); };
 
   const typing = !category && q.length >= 2;
-  const matchingRecent = q ? recent.filter(r => r.name.toLowerCase().includes(q.toLowerCase())).slice(0, 3) : [];
+  // a past search only jumps to the top when it's near you (or we don't know where you are) —
+  // otherwise "Airport" would show the one 274 km away from last trip above the one in town
+  const matchingRecent = q ? recent.filter(r => r.name.toLowerCase().includes(q.toLowerCase())
+    && (!userLocation || distanceKm(userLocation, r) < 60 || (!loading && rows.length === 0))).slice(0, 3) : [];
   const stale = typing && resultsFor !== q; // list shown is from an earlier spelling — keep it, just dim a bit
 
   return (
@@ -211,7 +214,7 @@ export function NavigationSearch({
           </>
         )}
 
-        {/* typing: recent matches first, then results */}
+        {/* typing: nearby recent matches first, then results (nearest first) */}
         {typing && (
           <div className={cn(stale && rows.length > 0 && "opacity-60 transition-opacity")}>
             {matchingRecent.map(p => (

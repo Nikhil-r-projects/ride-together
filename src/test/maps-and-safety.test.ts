@@ -3,7 +3,7 @@ import { renderHook, act } from "@testing-library/react";
 import { computePackGaps, levelFor, usePackGap, BEHIND_M } from "@/hooks/usePackGap";
 import { useCrashDetection } from "@/hooks/useCrashDetection";
 import { routeChipsFor, fmtRouteTime } from "@/lib/routeChips";
-import { distanceKm, formatKm, searchText, CATEGORIES } from "@/lib/placeSearch";
+import { distanceKm, formatKm, searchText, placeTypeFor, CATEGORIES } from "@/lib/placeSearch";
 import { getCurrentRide, setCurrentRide, clearCurrentRide } from "@/lib/currentRide";
 
 // jsdom has no DeviceMotionEvent; phones do
@@ -170,6 +170,40 @@ describe("place search", () => {
   it("reports offline instead of an empty list", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(searchText("cubbon park", { lat: 1, lng: 1 })).rejects.toThrow("offline");
+  });
+
+  it("knows 'airport', 'petrol near me' and 'bus stand' mean the nearest one, not a place named that", () => {
+    expect(placeTypeFor("Airport")).not.toBeNull();
+    expect(placeTypeFor("petrol near me")).not.toBeNull();
+    expect(placeTypeFor("nearest bus stand")).not.toBeNull();
+    expect(placeTypeFor("dd hills")).toBeNull();
+    expect(placeTypeFor("Kempegowda airport road")).toBeNull();
+  });
+
+  it("'Airport' gives the real nearest airport first and drops far villages called Airport", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+      const u = String(url);
+      if (u.includes("overpass")) return ok({ elements: [
+        { lat: 11.14, lon: 75.95, tags: { aeroway: "aerodrome", iata: "CCJ", name: "Calicut International Airport" } },
+        { lat: 13.199, lon: 77.706, tags: { aeroway: "aerodrome", iata: "BLR", name: "Kempegowda International Airport" } },
+        { lat: 12.95, lon: 77.668, tags: { aeroway: "aerodrome", iata: "HAL", name: "HAL Airport" } },
+      ] });
+      if (u.includes("photon")) return ok(photon([{ name: "Airport", lat: 21.09, lng: 79.05, value: "station" }, { name: "Airport", lat: 28.27, lng: 83.6, value: "village" }]));
+      return ok([]);
+    });
+    const r = await searchText("Airport", { lat: 12.97, lng: 77.59 });
+    expect(r[0].name).toBe("HAL Airport");
+    expect(r[1].name).toBe("Kempegowda International Airport");
+    expect(r[0].kind).toBe("Airport");
+    expect(r.some(x => x.name === "Airport")).toBe(false);
+  });
+
+  it("looks near you first: asks for a nearby box as well as a wide search", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation(() => ok(photon([])));
+    await searchText("cubbon park gate", { lat: 12.97, lng: 77.59 });
+    const urls = f.mock.calls.map(c => String(c[0]));
+    expect(urls.some(u => u.includes("photon") && u.includes("bbox="))).toBe(true);
+    expect(urls.some(u => u.includes("nominatim") && u.includes("bounded=1"))).toBe(true);
   });
 
   it("formats distances like Google", () => {
