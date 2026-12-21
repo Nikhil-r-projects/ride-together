@@ -34,7 +34,6 @@ import { alertFeedback, unlockAudio, askNotificationPermission, notifyInBackgrou
 import { buildSummary, saveRide, renameRide, fetchGroupTracks, fetchGroupEvents, type RideSummaryData } from "@/lib/ridesApi";
 import { formatDuration as formatClock } from "@/lib/rideTrack";
 import { getSavedRiderName } from "@/lib/riderAuth";
-import { supabase } from "@/integrations/supabase/client";
 import { LocationPermissionPrompt } from "@/components/LocationPermissionPrompt";
 import { useToast } from "@/hooks/use-toast";
 import { useRouting, formatDistance, formatDuration } from "@/hooks/useRouting";
