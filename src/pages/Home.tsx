@@ -2,9 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { User } from "@supabase/supabase-js";
 import {
-  Search, X, Navigation, Share2, Bike, Users, Loader2, ArrowLeft, Volume2, VolumeX, LogOut,
-  History, Download, ChevronRight, MapPin, ShieldCheck, LocateOff,
+  Search, X, Navigation, Share2, Bike, Loader2, ArrowLeft, Volume2, VolumeX, LogOut,
+  History, Download, ChevronRight, MapPin, ShieldCheck, LocateOff, Menu, Star, Home as HomeIcon, Briefcase, Pencil,
 } from "lucide-react";
+import { SideMenu } from "@/components/SideMenu";
+import {
+  loadSaved, toggleSaved, setLabel, removeSaved, isSaved, labelled,
+  type SavedPlace, type PlaceLabel,
+} from "@/lib/savedPlaces";
 import { supabase } from "@/integrations/supabase/client";
 import { LiveMap, type PickedPlace } from "@/components/LiveMap";
 import { NavigationSearch } from "@/components/NavigationSearch";
@@ -33,7 +38,7 @@ const PENDING_DEST_KEY = "ride-together:pending-dest";
 
 interface Place { lat: number; lng: number; name: string; address?: string }
 
-/** Entry point: sign in once, then a plain map that works like Google Maps. Ride Together is one tap away. */
+/** Entry point: sign in once, then mapz — a full map like Google Maps. Ride Together (groups) lives in the side menu. */
 export default function Home() {
   const navigate = useNavigate();
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -84,9 +89,9 @@ function SignIn({ onGuest }: { onGuest: () => void }) {
 
   return (
     <div className="min-h-[100dvh] flex flex-col items-center justify-center px-6 bg-background text-foreground">
-      <img src="/logo.svg" alt="" width={88} height={88} className="w-[88px] h-[88px] mb-6 drop-shadow-[0_0_30px_hsl(25,95%,53%,0.35)]" />
-      <h1 className="text-3xl font-display font-bold text-center">Ride Together</h1>
-      <p className="text-muted-foreground text-center mt-2 mb-10 max-w-xs">Maps and directions — and a live map for your whole crew when you ride together.</p>
+      <img src="/logo.svg" alt="" width={96} height={96} className="w-24 h-24 mb-6 rounded-[26px] shadow-[0_12px_40px_rgba(198,255,61,0.18)]" />
+      <h1><img src="/logo-wordmark.svg" alt="mapz" className="h-12 w-auto" /></h1>
+      <p className="text-muted-foreground text-center mt-3 mb-10 max-w-xs">Search, directions and live navigation — plus Ride Together for your whole crew.</p>
 
       <div className="w-full max-w-xs space-y-3">
         {(providers.google || !providers.loaded) && (
@@ -144,10 +149,12 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
   const [mode, setMode] = useState<Mode>("browse");
   const [place, setPlace] = useState<Place | null>(null);
   const [stops, setStops] = useState<Place[]>([]);
-  const [search, setSearch] = useState<{ q: string; cat?: string; forStop?: PlanStop[] } | null>(null);
+  const [search, setSearch] = useState<{ q: string; cat?: string; forStop?: PlanStop[]; forLabel?: PlaceLabel } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [saved, setSaved] = useState<SavedPlace[]>(loadSaved);
   const [planner, setPlanner] = useState<PlanStop[] | null>(null);
   const [follow, setFollow] = useState(true);
-  const [sheet, setSheet] = useState<null | "join" | "account" | "history" | "name">(null);
+  const [sheet, setSheet] = useState<null | "join" | "account" | "history" | "name" | "saved">(null);
   const [pendingStart, setPendingStart] = useState(false);
   const [busy, setBusy] = useState<null | "start" | "join">(null);
   const [code, setCode] = useState("");
@@ -215,7 +222,12 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
   };
   const pickFromSearch = (pt: NavigationPoint) => {
     const forStop = search?.forStop;
+    const forLabel = search?.forLabel;
     setSearch(null);
+    if (forLabel) {
+      setSaved(l => setLabel(l, { lat: pt.lat, lng: pt.lng, name: pt.name, address: pt.address }, forLabel));
+      toast({ title: forLabel === "home" ? "Home saved" : "Work saved", description: pt.name });
+    }
     if (forStop) { setPlanner([...forStop, { name: pt.name, lat: pt.lat, lng: pt.lng }]); return; }
     const kind = (pt as NavigationPoint & { kind?: string }).kind;
     openPlace({ lat: pt.lat, lng: pt.lng, name: pt.name, address: [kind, pt.address].filter(Boolean).join(" · ") || undefined });
@@ -239,6 +251,28 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
     setStops([]);
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   };
+  // Your places (Home / Work / starred)
+  const home = labelled(saved, "home"), work = labelled(saved, "work");
+  const goLabel = (label: PlaceLabel) => {
+    const p = labelled(saved, label);
+    if (p) openPlace({ lat: p.lat, lng: p.lng, name: label === "home" ? "Home" : "Work", address: p.name });
+    else setSearch({ q: "", forLabel: label });
+  };
+  const placeSaved = place ? isSaved(saved, place) : false;
+  const toggleStar = (p: Place) => {
+    const was = isSaved(saved, p);
+    setSaved(l => toggleSaved(l, p));
+    toast({ title: was ? "Removed from Saved" : "Saved ⭐", description: p.name });
+  };
+  const shareApp = async () => {
+    const url = location.origin;
+    const text = "mapz — maps, but make it a ride. Directions + live group rides with your crew.";
+    try {
+      if (navigator.share) await navigator.share({ title: "mapz", text, url });
+      else { await navigator.clipboard.writeText(`${text} ${url}`); toast({ title: "Link copied" }); }
+    } catch { /* cancelled */ }
+  };
+
   const share = async (p: Place) => {
     const url = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
     try {
@@ -306,7 +340,7 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
   const remaining = progress ? progress.remainingDuration : route?.duration ?? 0;
   const arrival = new Date(Date.now() + remaining * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-  const sheetBottom = mode === "browse" ? 150 : mode === "place" ? 200 : mode === "nav" ? 110 : 340;
+  const sheetBottom = mode === "browse" ? 24 : mode === "place" ? 200 : mode === "nav" ? 110 : 340;
 
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden bg-background text-foreground">
@@ -337,11 +371,15 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
       {/* ---------------- top: search bar + category chips (browse / place) */}
       {(mode === "browse" || mode === "place") && (
         <div className="absolute top-0 inset-x-0 z-10 pt-[max(env(safe-area-inset-top),12px)] px-3 space-y-2">
-          <div className="h-12 rounded-full bg-background shadow-lg border border-border/60 flex items-center pl-4 pr-1.5 gap-3">
-            <button onClick={() => setSearch({ q: "" })} className="flex-1 min-w-0 flex items-center gap-3 text-left h-full" aria-label="Search places">
-              <Search className="w-5 h-5 text-muted-foreground shrink-0" />
+          <div className="h-12 rounded-full bg-background shadow-lg border border-border/60 flex items-center pl-1 pr-1.5 gap-1">
+            <button onClick={() => setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen}
+              className="w-11 h-11 rounded-full flex items-center justify-center text-foreground active:bg-secondary/60 shrink-0">
+              <Menu className="w-5 h-5" />
+            </button>
+            <button onClick={() => setSearch({ q: "" })} className="flex-1 min-w-0 flex items-center gap-2.5 text-left h-full" aria-label="Search places">
+              <Search className="w-4 h-4 text-muted-foreground shrink-0" />
               <span className={`truncate ${mode === "place" && place ? "text-foreground" : "text-muted-foreground"}`}>
-                {mode === "place" && place ? place.name : "Search here"}
+                {mode === "place" && place ? place.name : "Search mapz"}
               </span>
             </button>
             {mode === "place" && (
@@ -354,6 +392,17 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
           </div>
           {mode === "browse" && (
             <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-3 px-3 pb-1">
+              <button onClick={() => goLabel("home")} className="h-8 px-3 rounded-full bg-background shadow border border-border/60 text-sm whitespace-nowrap flex items-center gap-1.5 active:scale-95 transition-transform">
+                <HomeIcon className="w-3.5 h-3.5 text-primary" /> {home ? "Home" : "Set home"}
+              </button>
+              <button onClick={() => goLabel("work")} className="h-8 px-3 rounded-full bg-background shadow border border-border/60 text-sm whitespace-nowrap flex items-center gap-1.5 active:scale-95 transition-transform">
+                <Briefcase className="w-3.5 h-3.5 text-primary" /> {work ? "Work" : "Set work"}
+              </button>
+              {saved.length > 0 && (
+                <button onClick={() => setSheet("saved")} className="h-8 px-3 rounded-full bg-background shadow border border-border/60 text-sm whitespace-nowrap flex items-center gap-1.5 active:scale-95 transition-transform">
+                  <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" /> Saved
+                </button>
+              )}
               {CATEGORIES.map(c => (
                 <button key={c.id} onClick={() => setSearch({ q: "", cat: c.id })}
                   className="h-8 px-3 rounded-full bg-background shadow border border-border/60 text-sm whitespace-nowrap active:scale-95 transition-transform">
@@ -395,31 +444,6 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
         </button>
       )}
 
-      {/* ---------------- bottom: browse → Ride Together card */}
-      {mode === "browse" && (
-        <div className="absolute bottom-0 inset-x-0 z-10 pb-[max(env(safe-area-inset-bottom),10px)] px-3">
-          <div className="rounded-3xl bg-background shadow-2xl border border-border/60 p-4">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-2xl bg-primary/15 flex items-center justify-center"><Bike className="w-5 h-5 text-primary" /></div>
-              <div className="min-w-0">
-                <p className="font-display font-bold leading-tight">Ride Together</p>
-                <p className="text-xs text-muted-foreground">Ride with friends on one live map</p>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button onClick={startRide} disabled={busy !== null}
-                className="h-11 rounded-full bg-primary text-primary-foreground font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-60">
-                {busy === "start" ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Start a ride</>}
-              </button>
-              <button onClick={() => setSheet("join")} disabled={busy !== null}
-                className="h-11 rounded-full border border-border font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
-                <Users className="w-4 h-4" /> Join with code
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ---------------- bottom: a place */}
       {mode === "place" && place && (
         <div className="absolute bottom-0 inset-x-0 z-10 pb-[max(env(safe-area-inset-bottom),10px)] px-3 animate-slide-up">
@@ -434,6 +458,9 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
               </button>
               <button onClick={startRide} disabled={busy !== null} className="h-10 px-4 rounded-full bg-primary text-primary-foreground font-semibold text-sm flex items-center gap-2 shrink-0 active:scale-[0.98] disabled:opacity-60">
                 {busy === "start" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bike className="w-4 h-4" />} Ride here with friends
+              </button>
+              <button onClick={() => toggleStar(place)} aria-pressed={placeSaved} className="h-10 px-4 rounded-full border border-border text-sm flex items-center gap-2 shrink-0">
+                <Star className={`w-4 h-4 ${placeSaved ? "text-yellow-400 fill-yellow-400" : ""}`} /> {placeSaved ? "Saved" : "Save"}
               </button>
               <button onClick={() => share(place)} className="h-10 px-4 rounded-full border border-border text-sm flex items-center gap-2 shrink-0">
                 <Share2 className="w-4 h-4" /> Share
@@ -546,6 +573,35 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
       )}
       {sheet === "history" && <div className="absolute inset-0 z-40"><RideHistory onClose={() => setSheet(null)} /></div>}
 
+      {sheet === "saved" && (
+        <SavedSheet
+          saved={saved} pos={pos}
+          onOpen={(sp) => { setSheet(null); openPlace({ lat: sp.lat, lng: sp.lng, name: sp.label ? (sp.label === "home" ? "Home" : "Work") : sp.name, address: sp.label ? sp.name : sp.address }); }}
+          onChange={(label) => { setSheet(null); setSearch({ q: "", forLabel: label }); }}
+          onRemove={(sp) => setSaved(l => removeSaved(l, sp))}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      <SideMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        account={account} avatar={avatar} name={name}
+        starting={busy === "start"}
+        homeName={home?.name} workName={work?.name}
+        savedCount={saved.filter(x => !x.label).length}
+        onStartRide={startRide}
+        onJoinRide={() => setSheet(name.trim() ? "join" : "name")}
+        onHistory={() => setSheet("history")}
+        onHome={() => goLabel("home")}
+        onWork={() => goLabel("work")}
+        onSaved={() => setSheet("saved")}
+        onShareApp={shareApp}
+        onProfile={() => setSheet("account")}
+        onAdmin={() => navigate("/admin")}
+        onSignOut={onSignOut}
+      />
+
       {search && (
         <div className="absolute inset-0 z-40">
           <NavigationSearch
@@ -559,6 +615,53 @@ function MapHome({ account, onSignOut }: { account: User | null; onSignOut: () =
         </div>
       )}
     </div>
+  );
+}
+
+function SavedSheet({ saved, pos, onOpen, onChange, onRemove, onClose }: {
+  saved: SavedPlace[]; pos: { lat: number; lng: number } | null;
+  onOpen: (p: SavedPlace) => void; onChange: (l: PlaceLabel) => void; onRemove: (p: SavedPlace) => void; onClose: () => void;
+}) {
+  const starred = saved.filter(p => !p.label);
+  const far = (p: SavedPlace) => (pos ? formatDistance(haversine(pos, p)) : undefined);
+  const Label = ({ label }: { label: PlaceLabel }) => {
+    const p = saved.find(x => x.label === label);
+    return (
+      <div className="flex items-center gap-3 min-h-14">
+        <button onClick={() => (p ? onOpen(p) : onChange(label))} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+          <span className="w-10 h-10 rounded-full bg-primary/15 flex items-center justify-center shrink-0">
+            {label === "home" ? <HomeIcon className="w-5 h-5 text-primary" /> : <Briefcase className="w-5 h-5 text-primary" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold">{label === "home" ? "Home" : "Work"}</span>
+            <span className="block text-xs text-muted-foreground truncate">{p ? [p.name, far(p)].filter(Boolean).join(" · ") : "Tap to set"}</span>
+          </span>
+        </button>
+        {p && <button onClick={() => onChange(label)} aria-label={`Change ${label}`} className="w-11 h-11 rounded-full flex items-center justify-center text-muted-foreground"><Pencil className="w-4 h-4" /></button>}
+      </div>
+    );
+  };
+  return (
+    <BottomCard title="Your places" onClose={onClose}>
+      <div className="max-h-[60dvh] overflow-y-auto -mx-1 px-1">
+        <Label label="home" />
+        <Label label="work" />
+        <p className="mt-3 mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Saved</p>
+        {starred.length === 0 && <p className="text-sm text-muted-foreground py-3">Tap Save on any place and it shows up here.</p>}
+        {starred.map(p => (
+          <div key={`${p.lat},${p.lng}`} className="flex items-center gap-3 min-h-14">
+            <button onClick={() => onOpen(p)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+              <span className="w-10 h-10 rounded-full bg-yellow-400/15 flex items-center justify-center shrink-0"><Star className="w-5 h-5 text-yellow-400 fill-yellow-400" /></span>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold truncate">{p.name}</span>
+                <span className="block text-xs text-muted-foreground truncate">{[p.address, far(p)].filter(Boolean).join(" · ")}</span>
+              </span>
+            </button>
+            <button onClick={() => onRemove(p)} aria-label={`Remove ${p.name}`} className="w-11 h-11 rounded-full flex items-center justify-center text-muted-foreground"><X className="w-4 h-4" /></button>
+          </div>
+        ))}
+      </div>
+    </BottomCard>
   );
 }
 

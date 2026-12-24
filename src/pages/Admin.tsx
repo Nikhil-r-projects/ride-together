@@ -92,7 +92,7 @@ export default function Admin() {
         <div className="glass-card p-6 max-w-sm w-full space-y-4 text-center">
           <ShieldAlert className="w-10 h-10 mx-auto text-primary" />
           <h1 className="text-xl font-bold">Admin</h1>
-          <p className="text-sm text-muted-foreground">Sign in with the Google account that owns Ride Together.</p>
+          <p className="text-sm text-muted-foreground">Sign in with the Google account that owns mapz.</p>
           <Button className="w-full" onClick={() => signInWithGoogle("/admin")}>Sign in with Google</Button>
           <Link to="/" className="block text-sm text-muted-foreground underline">Back to the app</Link>
         </div>

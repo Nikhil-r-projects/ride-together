@@ -90,7 +90,7 @@ export function CrewPanel({ riders, currentUserId, isLeader, isLive, groupName, 
   const online = riders.filter(r => r.stats.isOnline).length;
 
   const link = `${window.location.origin}/session?code=${groupCode}`;
-  const invite = `Join my ride "${groupName}" on Ride Together 🏍️ — live map, SOS and ride stats. Code ${groupCode}\n${link}`;
+  const invite = `Join my ride "${groupName}" on mapz 🏍️ — live map, SOS and ride stats. Code ${groupCode}\n${link}`;
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(invite); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ }

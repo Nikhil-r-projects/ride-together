@@ -108,15 +108,15 @@
 }
 
 .rider-icon-current {
-  background: linear-gradient(135deg, hsl(25, 95%, 53%) 0%, hsl(38, 92%, 50%) 100%);
+  background: linear-gradient(135deg, hsl(78, 100%, 62%) 0%, hsl(96, 100%, 66%) 100%);
   color: hsl(220, 20%, 8%);
   transform: scale(1.1);
-  box-shadow: 0 0 20px hsl(25, 95%, 53%, 0.4);
+  box-shadow: 0 0 20px hsl(78, 100%, 62%, 0.4);
 }
 
 .rider-icon-online {
   background: hsl(220, 18%, 12%);
-  border: 2px solid hsl(25, 95%, 53%);
+  border: 2px solid hsl(78, 100%, 62%);
   color: hsl(45, 20%, 95%);
 }
 
@@ -179,34 +179,34 @@
 
 /* Route line glow effect */
 .route-line {
-  filter: drop-shadow(0 0 4px hsl(25, 95%, 53%, 0.5));
+  filter: drop-shadow(0 0 4px hsl(78, 100%, 62%, 0.5));
 }
 
 @layer base {
   :root {
     /* Dark motorcycle dashboard theme */
-    --background: 220 20% 8%;
+    --background: 250 32% 8%;
     --foreground: 45 20% 95%;
 
-    --card: 220 18% 12%;
+    --card: 250 30% 12%;
     --card-foreground: 45 20% 95%;
 
-    --popover: 220 18% 10%;
+    --popover: 250 30% 10%;
     --popover-foreground: 45 20% 95%;
 
-    /* Vibrant orange accent - motorcycle racing */
-    --primary: 25 95% 53%;
-    --primary-foreground: 220 20% 8%;
+    /* mapz: acid lime on midnight */
+    --primary: 78 100% 62%;
+    --primary-foreground: 250 32% 8%;
 
-    --secondary: 220 15% 18%;
+    --secondary: 250 27% 18%;
     --secondary-foreground: 45 20% 90%;
 
-    --muted: 220 15% 15%;
-    --muted-foreground: 220 10% 55%;
+    --muted: 250 27% 15%;
+    --muted-foreground: 250 22% 55%;
 
     /* Amber highlight */
     --accent: 38 92% 50%;
-    --accent-foreground: 220 20% 8%;
+    --accent-foreground: 250 32% 8%;
 
     /* Alert red for SOS */
     --destructive: 0 85% 55%;
@@ -218,63 +218,63 @@
 
     /* Warning amber */
     --warning: 38 92% 50%;
-    --warning-foreground: 220 20% 8%;
+    --warning-foreground: 250 32% 8%;
 
-    --border: 220 15% 20%;
-    --input: 220 15% 18%;
-    --ring: 25 95% 53%;
+    --border: 250 27% 20%;
+    --input: 250 27% 18%;
+    --ring: 78 100% 62%;
 
     --radius: 0.75rem;
 
     /* Custom gradients */
-    --gradient-primary: linear-gradient(135deg, hsl(25, 95%, 53%) 0%, hsl(38, 92%, 50%) 100%);
-    --gradient-dark: linear-gradient(180deg, hsl(220, 20%, 10%) 0%, hsl(220, 20%, 6%) 100%);
-    --gradient-card: linear-gradient(145deg, hsl(220, 18%, 14%) 0%, hsl(220, 18%, 10%) 100%);
+    --gradient-primary: linear-gradient(135deg, hsl(78, 100%, 62%) 0%, hsl(96, 100%, 66%) 100%);
+    --gradient-dark: linear-gradient(180deg, hsl(250, 32%, 10%) 0%, hsl(250, 32%, 6%) 100%);
+    --gradient-card: linear-gradient(145deg, hsl(250, 30%, 14%) 0%, hsl(250, 30%, 10%) 100%);
     --gradient-sos: linear-gradient(135deg, hsl(0, 85%, 55%) 0%, hsl(0, 90%, 45%) 100%);
 
     /* Shadows */
-    --shadow-glow: 0 0 20px hsl(25, 95%, 53%, 0.3);
+    --shadow-glow: 0 0 20px hsl(78, 100%, 62%, 0.3);
     --shadow-card: 0 4px 20px hsl(0, 0%, 0%, 0.4);
     --shadow-sos: 0 0 30px hsl(0, 85%, 55%, 0.5);
 
-    --sidebar-background: 220 20% 8%;
+    --sidebar-background: 250 32% 8%;
     --sidebar-foreground: 45 20% 95%;
-    --sidebar-primary: 25 95% 53%;
-    --sidebar-primary-foreground: 220 20% 8%;
-    --sidebar-accent: 220 15% 18%;
+    --sidebar-primary: 78 100% 62%;
+    --sidebar-primary-foreground: 250 32% 8%;
+    --sidebar-accent: 250 27% 18%;
     --sidebar-accent-foreground: 45 20% 95%;
-    --sidebar-border: 220 15% 20%;
-    --sidebar-ring: 25 95% 53%;
+    --sidebar-border: 250 27% 20%;
+    --sidebar-ring: 78 100% 62%;
   }
 
   .dark {
-    --background: 220 20% 8%;
+    --background: 250 32% 8%;
     --foreground: 45 20% 95%;
-    --card: 220 18% 12%;
+    --card: 250 30% 12%;
     --card-foreground: 45 20% 95%;
-    --popover: 220 18% 10%;
+    --popover: 250 30% 10%;
     --popover-foreground: 45 20% 95%;
-    --primary: 25 95% 53%;
-    --primary-foreground: 220 20% 8%;
-    --secondary: 220 15% 18%;
+    --primary: 78 100% 62%;
+    --primary-foreground: 250 32% 8%;
+    --secondary: 250 27% 18%;
     --secondary-foreground: 45 20% 90%;
-    --muted: 220 15% 15%;
-    --muted-foreground: 220 10% 55%;
+    --muted: 250 27% 15%;
+    --muted-foreground: 250 22% 55%;
     --accent: 38 92% 50%;
-    --accent-foreground: 220 20% 8%;
+    --accent-foreground: 250 32% 8%;
     --destructive: 0 85% 55%;
     --destructive-foreground: 0 0% 100%;
-    --border: 220 15% 20%;
-    --input: 220 15% 18%;
-    --ring: 25 95% 53%;
-    --sidebar-background: 220 20% 8%;
+    --border: 250 27% 20%;
+    --input: 250 27% 18%;
+    --ring: 78 100% 62%;
+    --sidebar-background: 250 32% 8%;
     --sidebar-foreground: 45 20% 95%;
-    --sidebar-primary: 25 95% 53%;
-    --sidebar-primary-foreground: 220 20% 8%;
-    --sidebar-accent: 220 15% 18%;
+    --sidebar-primary: 78 100% 62%;
+    --sidebar-primary-foreground: 250 32% 8%;
+    --sidebar-accent: 250 27% 18%;
     --sidebar-accent-foreground: 45 20% 95%;
-    --sidebar-border: 220 15% 20%;
-    --sidebar-ring: 25 95% 53%;
+    --sidebar-border: 250 27% 20%;
+    --sidebar-ring: 78 100% 62%;
   }
 }
 
@@ -307,7 +307,7 @@
   }
 
   .glow-button:hover {
-    box-shadow: 0 0 30px hsl(25, 95%, 53%, 0.5);
+    box-shadow: 0 0 30px hsl(78, 100%, 62%, 0.5);
   }
 
   .sos-button {
@@ -318,7 +318,7 @@
 
   .speed-display {
     @apply font-display text-6xl font-bold tracking-tighter;
-    text-shadow: 0 0 20px hsl(25, 95%, 53%, 0.5);
+    text-shadow: 0 0 20px hsl(78, 100%, 62%, 0.5);
   }
 
   .stat-value {
@@ -327,7 +327,7 @@
 
   .rider-marker {
     @apply w-10 h-10 rounded-full border-2 border-primary flex items-center justify-center;
-    box-shadow: 0 0 15px hsl(25, 95%, 53%, 0.4);
+    box-shadow: 0 0 15px hsl(78, 100%, 62%, 0.4);
   }
 
   .status-online {

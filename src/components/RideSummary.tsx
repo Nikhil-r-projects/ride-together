@@ -51,7 +51,7 @@ export function RideSummary({ summary, onClose, onRename, autoWrapped = false }:
     const res = await shareImage(
       blob,
       `${name.replace(/[^\w\- ]+/g, "").trim() || "ride"}.png`,
-      `${name}: ${st.distanceKm.toFixed(1)} km, top speed ${Math.round(st.maxSpeed)} km/h 🏍️ #RideTogether`
+      `${name}: ${st.distanceKm.toFixed(1)} km, top speed ${Math.round(st.maxSpeed)} km/h 🏍️ #RideTogether #mapz`
     );
     setShareState(res === "cancelled" ? "idle" : "done");
     if (res !== "cancelled") setTimeout(() => setShareState("idle"), 2000);

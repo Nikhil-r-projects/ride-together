@@ -291,7 +291,7 @@ export async function shareImage(blob: Blob, filename: string, text: string): Pr
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   if (nav.share && nav.canShare?.({ files: [file] })) {
     try {
-      await nav.share({ files: [file], title: "Ride Together", text });
+      await nav.share({ files: [file], title: "mapz", text });
       return "shared";
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return "cancelled";

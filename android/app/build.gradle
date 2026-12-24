@@ -17,7 +17,7 @@ android {
         versionCode versionCodeFromCi
         versionName "1.0.${versionCodeFromCi}"
         manifestPlaceholders = [hostName: siteHost]
-        resValue "string", "app_name", "Ride Together"
+        resValue "string", "app_name", "mapz"
         buildConfigField "String", "SITE_URL", "\"https://${siteHost}/\""
         buildConfigField "String", "SITE_HOST", "\"${siteHost}\""
     }

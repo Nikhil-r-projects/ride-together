@@ -409,10 +409,10 @@ function SessionContent() {
 
   const handleShareCode = async () => {
     const link = `${window.location.origin}/session?code=${activeGroup.code}`;
-    const text = `Join my ride "${activeGroup.name}" on Ride Together — code ${activeGroup.code}`;
+    const text = `Join my ride "${activeGroup.name}" on mapz — code ${activeGroup.code}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "Ride Together", text, url: link });
+        await navigator.share({ title: "mapz", text, url: link });
         return;
       }
     } catch { /* user cancelled share sheet */ return; }
@@ -782,7 +782,7 @@ function SessionContent() {
         const mins = Math.max(1, Math.round((Date.now() - hiddenAt) / 60000));
         toast({
           title: `📍 Location was paused for ${mins} min`,
-          description: "Your crew can only see you while Ride Together is open on screen. Keep it open during the ride.",
+          description: "Your crew can only see you while mapz is open on screen. Keep it open during the ride.",
         });
       }
       hiddenAt = null;

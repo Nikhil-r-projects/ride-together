@@ -1,20 +1,48 @@
 {
-  "name": "Ride Together",
-  "short_name": "Ride Together",
-  "description": "Group rides with live map, turn-by-turn, SOS, F1-style sector times and Ride Wrapped.",
+  "name": "mapz",
+  "short_name": "mapz",
+  "description": "Maps, directions and live navigation \u2014 plus Ride Together: group rides with a live crew map, SOS, F1-style sectors and Ride Wrapped.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f0f14",
-  "theme_color": "#0f0f14",
-  "categories": ["navigation", "sports", "travel"],
+  "background_color": "#0E0B1F",
+  "theme_color": "#0E0B1F",
+  "categories": [
+    "navigation",
+    "sports",
+    "travel"
+  ],
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Start a ride", "url": "/?action=create", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+    {
+      "name": "Ride Together",
+      "url": "/?source=shortcut",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ]
 }

@@ -162,7 +162,7 @@ export function SettingsPanel({ onClose, className }: SettingsPanelProps) {
           <Section title="App">
             {canInstall ? (
               <button onClick={() => promptInstall()} className="w-full h-11 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2">
-                <Download className="w-4 h-4" /> Install Ride Together
+                <Download className="w-4 h-4" /> Install mapz
               </button>
             ) : iosHint ? (
               <p className="text-sm text-muted-foreground flex gap-2"><Smartphone className="w-4 h-4 shrink-0 mt-0.5" /> On iPhone: tap Share, then “Add to Home Screen” for a full-screen app.</p>
