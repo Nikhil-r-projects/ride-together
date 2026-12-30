@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useInstallPrompt, promptInstall } from "@/lib/pwa";
-import { isNativeApp } from "@/lib/native";
+import { isNativeApp, APK_DOWNLOAD_URL } from "@/lib/native";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -116,7 +116,7 @@ export function SideMenu(p: Props) {
           <MenuRow icon={<UserRound className="w-5 h-5" />} label="Your profile" onClick={go(p.onProfile)} />
           <MenuRow icon={<Share2 className="w-5 h-5" />} label="Share mapz" onClick={go(p.onShareApp)} />
           {canInstall && <MenuRow icon={<Download className="w-5 h-5" />} label="Install the app" onClick={go(() => { promptInstall(); })} />}
-          {showApk && <MenuRow icon={<Download className="w-5 h-5" />} label="Get the Android app" onClick={go(() => { location.href = "/RideTogether.apk"; })} />}
+          {showApk && <MenuRow icon={<Download className="w-5 h-5" />} label="Get the Android app" onClick={go(() => { location.href = APK_DOWNLOAD_URL; })} />}
           {isAdmin && <MenuRow icon={<ShieldCheck className="w-5 h-5" />} label="Admin dashboard" onClick={go(p.onAdmin)} />}
           <MenuRow icon={p.account ? <LogOut className="w-5 h-5" /> : <LogIn className="w-5 h-5" />} label={p.account ? "Sign out" : "Sign in with Google"} onClick={go(p.onSignOut)} />
         </nav>

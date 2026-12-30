@@ -1,46 +1,56 @@
 plugins { id 'com.android.application' }
 
-// Native Android app: a full-screen WebView of the live site (so every push to GitHub,
-// deployed by Vercel, updates the app without a new APK) plus native background GPS
-// (a foreground service) so riders keep sharing location with the screen off.
-def siteHost = "ride-together-app-gules.vercel.app"
-def versionCodeFromCi = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+// mapz — a packaged Android app. The whole web app (built by `npm run build`) is copied
+// into src/main/assets/www by the build workflow, so the APK needs no website to run.
+// Native extras: background GPS service, Android notifications, deep-link Google sign-in.
+def siteHost = "ride-together-app-gules.vercel.app"   // only for opening invite links in the app
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
+// Release key comes from GitHub secrets (never stored in the repo)
+def ks = System.getenv("ANDROID_KEYSTORE_PATH")
 
 android {
     buildFeatures { buildConfig true }
     namespace 'app.ridetogether.twa'
     compileSdk 34
     defaultConfig {
-        applicationId "app.ridetogether.twa"
-        minSdk 21
+        applicationId "app.mapz.android"
+        minSdk 24
         targetSdk 34
-        versionCode versionCodeFromCi
-        versionName "1.0.${versionCodeFromCi}"
+        versionCode buildNumber
+        versionName "2.0.${buildNumber}"
         manifestPlaceholders = [hostName: siteHost]
         resValue "string", "app_name", "mapz"
-        buildConfigField "String", "SITE_URL", "\"https://${siteHost}/\""
         buildConfigField "String", "SITE_HOST", "\"${siteHost}\""
     }
-    // A fixed debug key (like React Native ships) so every build has the same signature:
-    // updates install over the old app, and the site's assetlinks.json can verify it,
-    // which makes the app open full-screen with no browser bar.
     signingConfigs {
-        debug {
-            storeFile file("debug.keystore")
-            storePassword "android"
-            keyAlias "androiddebugkey"
-            keyPassword "android"
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "mapz"
+                keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
         }
     }
     buildTypes {
-        debug { minifyEnabled false; signingConfig signingConfigs.debug }
+        release {
+            minifyEnabled false
+            if (ks) signingConfig signingConfigs.release
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    androidResources {
+        // keep every packaged web file (Vite names some with leading underscores)
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
 }
 
 dependencies {
     implementation 'com.google.android.gms:play-services-location:21.3.0'
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.annotation:annotation:1.8.2'
 }

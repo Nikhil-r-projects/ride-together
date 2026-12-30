@@ -1,50 +1,84 @@
 name: Android APK
 
-# Builds the Ride Together Android app (a Trusted Web Activity around the live site)
-# and publishes it as the "android-latest" release. The app loads the live site,
-# so normal pushes update it instantly — this only needs to run when android/ changes.
+# Builds mapz as a packaged Android app: the web app is built, copied into the APK
+# (assets/www), signed with the private release key (GitHub secrets) and published
+# as the "android-latest" release. The installed app sees the new build number and
+# offers the update.
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android-apk.yml']
+    paths-ignore: ['**.md', 'supabase/**', '.github/workflows/checks.yml']
 
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - name: Build the app screens
+        run: |
+          npm ci --no-audit --no-fund
+          npx vitest run
+          npx vite build
+          test -f dist/index.html
+      - name: Pack them into the Android app
+        run: |
+          rm -rf android/app/src/main/assets/www
+          mkdir -p android/app/src/main/assets
+          cp -r dist android/app/src/main/assets/www
+          rm -f android/app/src/main/assets/www/*.apk
+
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - name: Build APK
-        working-directory: android
-        run: gradle assembleDebug --no-daemon
-      - name: Rename
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk RideTogether.apk
-      - name: Store the APK on the android-build branch
+
+      - name: Unlock the release key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
-          mkdir -p /tmp/out && cp RideTogether.apk /tmp/out/
-          cd /tmp/out
-          git init -q -b android-build
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add RideTogether.apk
-          git commit -qm "APK build ${{ github.run_number }} [skip ci]"
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" android-build
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Secret ANDROID_KEYSTORE_B64 is missing"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: mapz
+        run: gradle assembleRelease --no-daemon
+
+      - name: Check the APK
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          unzip -l "$APK" | grep -q "assets/www/index.html" || { echo "::error::app screens missing from APK"; exit 1; }
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$APK" | head -3
+          cp "$APK" mapz.apk
+          rm -f "$RUNNER_TEMP/release.jks"
+
       - uses: actions/upload-artifact@v4
-        with: { name: RideTogether-apk, path: RideTogether.apk }
+        with: { name: mapz-apk, path: mapz.apk }
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
-          name: Ride Together — Android app
+          name: mapz build ${{ github.run_number }}
           body: |
-            Install: download RideTogether.apk on your Android phone and open it (allow "Install unknown apps" for your browser).
-            Real Android app: full screen, keeps sharing GPS with the screen off during a ride, and updates itself whenever new code is pushed.
-          files: RideTogether.apk
+            **Install:** open this page on your Android phone, tap **mapz.apk**, then open the download (allow "Install unknown apps" for your browser if asked).
+            Already have mapz? It shows "New version of mapz" — tap Update.
+            The whole app is inside the APK: opens instantly, works without internet, background GPS during rides.
+          files: mapz.apk
           make_latest: true

@@ -1,3 +1,4 @@
+import { nativeNotify } from "@/lib/native";
 import { getSettings } from "./settings";
 
 let audio: AudioContext | null = null;
@@ -55,6 +56,7 @@ export function askNotificationPermission() {
 export async function notifyInBackground(title: string, body: string, urgent = false) {
   try {
     if (document.visibilityState === "visible") return;
+    if (nativeNotify(title, body, urgent)) return; // Android app: real system notification
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     const reg = await navigator.serviceWorker?.getRegistration();
     const opts = { body, icon: "/icon-192.png", badge: "/icon-192.png", tag: urgent ? "sos" : "chat", renotify: true, requireInteraction: urgent, vibrate: urgent ? [400, 120, 400, 120, 400] : [80] } as NotificationOptions;

@@ -28,7 +28,7 @@ import { getSavedRiderName, saveRiderName } from "@/lib/riderAuth";
 import { getCurrentRide, setCurrentRide } from "@/lib/currentRide";
 import { haversine, maneuverToTurnType, routeProgress } from "@/lib/navigation";
 import { routeChipsFor } from "@/lib/routeChips";
-import { isNativeApp } from "@/lib/native";
+import { isNativeApp, APK_DOWNLOAD_URL } from "@/lib/native";
 import { CATEGORIES } from "@/lib/placeSearch";
 import { useInstallPrompt, promptInstall } from "@/lib/pwa";
 import type { NavigationPoint, Rider } from "@/types";
@@ -114,7 +114,7 @@ function SignIn({ onGuest }: { onGuest: () => void }) {
       <p className="text-[11px] text-muted-foreground text-center mt-10 max-w-xs flex items-center gap-1.5 justify-center">
         <ShieldCheck className="w-3.5 h-3.5 shrink-0" /> Your location is shared only with riders in your ride.
       </p>
-      {showApk && <a href="/RideTogether.apk" download className="mt-3 text-xs text-primary underline">Get the Android app</a>}
+      {showApk && <a href={APK_DOWNLOAD_URL} className="mt-3 text-xs text-primary underline">Get the Android app</a>}
     </div>
   );
 }
@@ -721,7 +721,7 @@ function AccountSheet({ account, avatar, name, onName, onHistory, onClose, onSig
       <div className="divide-y divide-border/60">
         <Row icon={<History className="w-5 h-5" />} label="Your rides" onClick={onHistory} />
         {canInstall && <Row icon={<Download className="w-5 h-5" />} label="Install the app" onClick={() => promptInstall()} />}
-        {showApk && <Row icon={<Download className="w-5 h-5" />} label="Get the Android app" onClick={() => { location.href = "/RideTogether.apk"; }} />}
+        {showApk && <Row icon={<Download className="w-5 h-5" />} label="Get the Android app" onClick={() => { location.href = APK_DOWNLOAD_URL; }} />}
         {isAdmin && <Row icon={<ShieldCheck className="w-5 h-5" />} label="Admin dashboard" onClick={() => navigate("/admin")} />}
         <Row icon={<LogOut className="w-5 h-5" />} label={account ? "Sign out" : "Sign in with Google"} onClick={onSignOut} />
       </div>

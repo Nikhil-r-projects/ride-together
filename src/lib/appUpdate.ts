@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { isPackagedApp, nativeAppBuild, APK_RELEASE_API, APK_DOWNLOAD_URL } from "@/lib/native";
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 
@@ -12,6 +13,7 @@ export function useAppUpdate() {
 
   const check = useCallback(async () => {
     if (import.meta.env.DEV || !navigator.onLine) return;
+    if (isPackagedApp()) return; // the APK carries its own screens; new APKs are offered by useApkUpdate
     try {
       const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) return;
@@ -43,4 +45,31 @@ export function useAppUpdate() {
   }, []);
 
   return { updateReady, applyUpdate, version: __APP_VERSION__ };
+}
+
+/**
+ * Inside the Android app: is a newer APK published on GitHub? The release is named
+ * "mapz build N"; the installed app knows its own N. Checked at start and every 6 h.
+ */
+export function useApkUpdate() {
+  const [newer, setNewer] = useState<number | null>(null);
+  useEffect(() => {
+    const mine = nativeAppBuild();
+    if (!isPackagedApp() || !mine) return;
+    let stop = false;
+    const check = async () => {
+      if (!navigator.onLine) return;
+      try {
+        const res = await fetch(APK_RELEASE_API, { headers: { Accept: "application/vnd.github+json" } });
+        if (!res.ok) return;
+        const rel = (await res.json()) as { name?: string };
+        const n = Number(/build\s+(\d+)/i.exec(rel.name ?? "")?.[1] ?? 0);
+        if (!stop && n > mine) setNewer(n);
+      } catch { /* offline — try later */ }
+    };
+    void check();
+    const t = setInterval(check, 6 * 3600 * 1000);
+    return () => { stop = true; clearInterval(t); };
+  }, []);
+  return { newerBuild: newer, downloadUrl: APK_DOWNLOAD_URL };
 }
